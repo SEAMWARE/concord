@@ -45,6 +45,7 @@ typedef struct Cornus
   int          batchRecords;      // the most records handed to a sink's write at a time
   int          checkInterval;     // seconds between subscription checks
   int          subscriptionTtl;   // seconds; the subscriptions' expiresAt is renewed before it is reached
+  int          testJournalDelayMs;  // tests: each journal write waits this long first (a stop's race made wide)
   int          cooldownMs;        // the subscriptions' notification.endpoint.cooldown (TS 104-175 5.2.6.6.1)
   char*        traceLevels;
   char*        logDir;

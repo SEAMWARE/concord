@@ -38,6 +38,7 @@
 #include "corLog/corLogInit.h"           // corLogInit
 #include "corRest/corRestClient.h"       // corRestClientInit
 
+#include "CornusSink.h"                  // CORNUS_SINK_ABI_VERSION
 #include "version.h"                     // CORNUS_VERSION
 #include "cornus.h"                      // Cornus
 #include "journal.h"                     // journalInit, journalClose
@@ -51,9 +52,12 @@ Cornus cornus;
 
 
 
+static bool versionOnly = false;
+
 static CorArg optionV[] =
 {
   CORARGS_SEPARATOR("The broker"),
+  { "--version",         "-V",    CorArgBool,     _vp &versionOnly,            CorArgOpt, _vp false,            _vp false, _vp true,  "print the version and exit" },
   { "--brokerUrl",       "-b",    CorArgString,   _vp &cornus.brokerUrl,       CorArgReq, NULL,                 NULL,     NULL,          "the NGSI-LD broker's base URL, without /ngsi-ld/v1 (http://broker:1026)" },
   { "--source",          NULL,    CorArgString,   _vp &cornus.source,          CorArgOpt, _vp "broker",         NULL,     NULL,          "cornus's name for that broker: in every record, and in the notification path /notify/<source>" },
   { "--tenants",         NULL,    CorArgString,   _vp &cornus.tenants,         CorArgOpt, _vp "",               NULL,     NULL,          "comma-separated tenants; '-' is the default tenant (empty: the default tenant only)" },
@@ -74,11 +78,12 @@ static CorArg optionV[] =
   { "--segmentMb",       NULL,    CorArgLong,     _vp &cornus.segmentMb,       CorArgOpt, _vp 64,               _vp 1,    _vp 4096,      "the size of a journal segment file (MiB)" },
 
   CORARGS_SEPARATOR("The sinks"),
-  { "--sinks",           "-s",    CorArgString,   _vp &cornus.sinks,           CorArgOpt, NULL,                 NULL,     NULL,          "the sink plugins, comma-separated (kafka, jsonl, ...)" },
-  { "--pluginDir",       NULL,    CorArgString,   _vp &cornus.pluginDir,       CorArgOpt, _vp "/usr/lib/cornus/sinks", NULL, NULL,     "where the sink plugins (<name>.so) are" },
+  { "--sinks",           "-s",    CorArgString,   _vp &cornus.sinks,           CorArgOpt, NULL,                 NULL,     NULL,          "the sink plugins, comma-separated (kafka, parquet, jsonl, ...)" },
+  { "--pluginDir",       NULL,    CorArgString,   _vp &cornus.pluginDir,       CorArgOpt, _vp CORNUS_PLUGIN_DIR,      NULL, NULL,     "where the sink plugins (<name>.so) are" },
   { "--batchRecords",    NULL,    CorArgInt,      _vp &cornus.batchRecords,    CorArgOpt, _vp 5000,             _vp 1,    _vp 1000000,   "the most records a sink is given at a time" },
 
   CORARGS_SEPARATOR("Logging"),
+  { "--testJournalDelay", NULL,   CorArgInt,      _vp &cornus.testJournalDelayMs, CorArgHid, _vp 0,           _vp 0,    _vp 10000,     "tests: each journal write waits this long first (ms)" },
   { "--logDir",          NULL,    CorArgString,   _vp &cornus.logDir,          CorArgOpt, _vp "/tmp",           NULL,     NULL,          "the log file's directory" },
   { "--logToScreen",     "-fg",   CorArgBool,     _vp &cornus.logToScreen,     CorArgOpt, _vp false,            _vp false, _vp true,     "log to stdout as well" },
   { "--traceLevels",     NULL,    CorArgString,   _vp &cornus.traceLevels,     CorArgOpt, _vp "",               NULL,     NULL,          "trace levels (debug build): 10 the receiver, 20 the sinks, 30 the subscriptions" },
@@ -119,10 +124,19 @@ int main(int argC, char* argV[])
   }
 
   //
+  // --version: before anything else, as --brokerUrl is required
+  //
+  if ((corArgsPeek(argC, argV, optionV, "--version") != NULL) || (corArgsPeek(argC, argV, optionV, "-V") != NULL))
+  {
+    printf("cornus %s\ncommit: %s\nsink ABI: %d\n", CORNUS_VERSION, CORNUS_GIT_COMMIT, CORNUS_SINK_ABI_VERSION);
+    return 0;
+  }
+
+  //
   // The sinks bring options of their own: loaded before the parse
   //
   char* sinkList  = peek(argC, argV, "--sinks",     "CORNUS_SINKS",     NULL);
-  char* pluginDir = peek(argC, argV, "--pluginDir", "CORNUS_PLUGINDIR", "/usr/lib/cornus/sinks");
+  char* pluginDir = peek(argC, argV, "--pluginDir", "CORNUS_PLUGINDIR", CORNUS_PLUGIN_DIR);
 
   if (sinksLoad(sinkList, pluginDir) == false)
     return 1;
@@ -167,7 +181,7 @@ int main(int argC, char* argV[])
 
   if (subsStart() == false)
   {
-    COR_E("the subscriptions could not be set up on %s", cornus.brokerUrl);
+    COR_E("the broker %s refused the subscriptions - see above", cornus.brokerUrl);
     cornus.stopping = true;
     receiverStop();
     sinksStop();

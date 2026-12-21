@@ -38,4 +38,9 @@ extern bool  sinksStart(void);
 //
 extern void  sinksStop(void);
 
+//
+// sinksHealth - the sinks' state as a JSON array, for GET /health; returns the length written
+//
+extern int   sinksHealth(char* buf, int bufSize);
+
 #endif  // CORNUS_SINKS_H_
