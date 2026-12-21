@@ -251,7 +251,10 @@ void cornusRecordJson(CornusJsonBuf* bP, const CornusRecord* recP)
     break;
 
   case CornusValueObject:
-    memberString(bP, "object", recP->valueText, &first);
+    if (recP->valueText != NULL)
+      memberString(bP, "object", recP->valueText, &first);
+    else
+      memberJson(bP, "object", recP->valueJson, &first);     // several targets
     break;
 
   case CornusValueJson:

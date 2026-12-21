@@ -63,7 +63,7 @@ typedef enum CornusValueKind
   CornusValueText,          // valueText
   CornusValueBool,          // valueBool
   CornusValueJson,          // valueJson - objects, arrays, a LanguageProperty's map, a JsonProperty, the List types
-  CornusValueObject         // valueText holds a Relationship's target (a ListRelationship: valueJson)
+  CornusValueObject         // a Relationship's target in valueText; several targets (an array, a ListRelationship) in valueJson
 } CornusValueKind;
 
 
@@ -77,7 +77,7 @@ typedef enum CornusValueKind
 //
 typedef struct CornusRecord
 {
-  uint64_t         key;            // the duplicate key: a hash of entity id, attr, datasetId, modifiedAt (or deletedAt)
+  uint64_t         key;            // the duplicate key: a hash of source, tenant, entity id, attr, datasetId, modifiedAt (or deletedAt)
   CornusOp         op;
 
   const char*      source;         // which broker (cornus's name for it)

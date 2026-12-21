@@ -7,7 +7,8 @@
 #
 # Both sinks on the same journal; the Parquet files read back with the duckdb CLI.
 #
-#   1  a create and an update: the same records in both sinks (by key); each value in its typed column
+#   1  a create and an update: the same records in both sinks (by key); each value in its typed column; a
+#      Relationship's several targets under "object" (jsonl), in valueJson (parquet)
 #   2  the parquet sink down (--parquetFailWhile) for three updates while jsonl goes on; back: the rows of both
 #      sinks the same, none twice (a retried batch rewrites its file, named after its first record)
 #   3  the times: TIMESTAMP WITH TIME ZONE, the instant of the jsonl record's ISO string
@@ -56,17 +57,19 @@ sleep 0.5
 E=urn:ngsi-ld:Machine:M1
 temp() { req PATCH /entities/$E/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
 
-req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":20,\"unitCode\":\"CEL\"},\"speed\":{\"type\":\"Property\",\"value\":1.5},\"on\":{\"type\":\"Property\",\"value\":true},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"}}" > /dev/null
+req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":20,\"unitCode\":\"CEL\"},\"speed\":{\"type\":\"Property\",\"value\":1.5},\"on\":{\"type\":\"Property\",\"value\":true},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"},\"feeds\":{\"type\":\"Relationship\",\"object\":[\"urn:ngsi-ld:Machine:M2\",\"urn:ngsi-ld:Machine:M3\"]}}" > /dev/null
 temp 21
 sleep 3
 
-check "1 six + one records in jsonl"   "$(wc -l < "$records" | tr -d ' ')" 7
+check "1 seven + one records in jsonl" "$(wc -l < "$records" | tr -d ' ')" 8
 check "1 the same keys in parquet"     "$(parquetKeys | tr '\n' ' ')" "$(jsonlKeys | tr '\n' ' ')"
 check "1 integer"   "$(q "SELECT valueInteger, unitCode FROM $pq WHERE attr = 'temperature' ORDER BY modifiedAt")" "$(printf '20,CEL\n21,NULL')"      # the PATCH replaces the attribute: no unitCode
 check "1 number"    "$(q "SELECT valueNumber FROM $pq WHERE attr = 'speed'")" 1.5
 check "1 bool"      "$(q "SELECT valueBool FROM $pq WHERE attr = 'on'")" true
 check "1 text"      "$(q "SELECT valueText FROM $pq WHERE attr = 'status'")" running
 check "1 object"    "$(q "SELECT object, attrType FROM $pq WHERE attr = 'line'")" "urn:ngsi-ld:Line:L1,Relationship"
+check "1 several targets: jsonl object" "$(command grep '"attr":"feeds"' "$records" | python3 -c 'import sys, json; print(json.load(sys.stdin).get("object"))')" "['urn:ngsi-ld:Machine:M2', 'urn:ngsi-ld:Machine:M3']"
+check "1 several targets: parquet"     "$(q "SELECT object IS NULL AND valueJson = '[\"urn:ngsi-ld:Machine:M2\",\"urn:ngsi-ld:Machine:M3\"]' FROM $pq WHERE attr = 'feeds'")" true
 check "1 geometry"  "$(q "SELECT json_extract(geometry, '\$.coordinates[0]')::DOUBLE FROM $pq WHERE attr = 'location'")" 2.1
 check "1 the day partition" "$(q "SELECT DISTINCT date FROM $pq")" "$(date -u +%Y-%m-%d)"
 
@@ -75,7 +78,7 @@ temp 22; sleep 0.3; temp 23; sleep 0.3; temp 24
 sleep 4                                       # the failed batch retried at 1 s, 2 s
 \rm -f "$failFile"
 sleep 6
-check "2 jsonl went on: ten records"   "$(wc -l < "$records" | tr -d ' ')" 10
+check "2 jsonl went on: eleven records" "$(wc -l < "$records" | tr -d ' ')" 11
 check "2 parquet back: the same keys"  "$(parquetKeys | tr '\n' ' ')" "$(jsonlKeys | tr '\n' ' ')"
 check "2 none twice"                   "$(q "SELECT count(*) - count(DISTINCT key) FROM $pq")" 0
 check "2 the failures were logged"     "$(command grep -q 'parquetFailWhile' "$work/log/cornus.log" && echo yes || echo no)" yes
