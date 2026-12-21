@@ -389,6 +389,7 @@ static void recordInit(Flatten* fP, CornusRecord* recP, const char* entityId, co
 
   recP->source     = fP->envP->source;
   recP->tenant     = (fP->envP->tenant[0] != 0) ? fP->envP->tenant : NULL;
+  recP->servicePath = (fP->envP->servicePath[0] != 0) ? fP->envP->servicePath : NULL;
   recP->entityId   = entityId;
   recP->entityType = entityType;
   recP->receivedAt = fP->envP->receivedAt;
@@ -659,6 +660,186 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
 
 // -----------------------------------------------------------------------------
 //
+// NGSIv2 - an entity is named by its service path, type and id (the same id in two types is two entities), so
+// all three are in its keys. The times are the builtin metadata dateCreated and dateModified, and dateDeleted where
+// the broker gives it (coraine); a deletion without one is timed at its arrival.
+//
+// An attribute deleted is notified with the metadata actionType "delete" (coraine); Orion does not name the
+// attribute, and the history from Orion has no attribute deletions. An entity deleted comes with the builtin
+// attribute alterationType "entityDelete", to the subscription cornus makes for deletions.
+//
+static const char* builtinAttrV2V[] = { "alterationType", "dateCreated", "dateModified", "dateDeleted", "dateExpires", "servicePath", NULL };
+static const char* builtinMdV2V[]   = { "dateCreated", "dateModified", "dateDeleted", "actionType", "previousValue", "unitCode", NULL };
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Value / v2String - an NGSIv2 attribute's or metadata's value: {"type": ..., "value": X} -> X; NULL if absent
+//
+static CorNode* v2Value(CorNode* containerP, const char* name)
+{
+  CorNode* nodeP = corTreeLookup(containerP, name);
+
+  if ((nodeP == NULL) || (nodeP->type != CorObject))
+    return NULL;
+
+  return corTreeLookup(nodeP, "value");
+}
+
+static const char* v2String(CorNode* containerP, const char* name)
+{
+  CorNode* valueP = v2Value(containerP, name);
+
+  return ((valueP != NULL) && (valueP->type == CorString)) ? valueP->value.s : NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrFlattenV2 - one NGSIv2 attribute
+//
+static int attrFlattenV2(Flatten* fP, const char* entityId, const char* entityType, uint64_t entityKey, uint64_t cacheKey, const char* attrName, CorNode* attrP)
+{
+  CornusRecord rec;
+  recordInit(fP, &rec, entityId, entityType);
+  rec.attr = attrName;
+
+  if (attrP->type != CorObject)          // keyValues: the value itself
+  {
+    rec.op  = CornusOpUpdated;
+    valueSet(fP, &rec, attrP);
+    rec.key = fnv1aInt(fnv1a(entityKey, attrName), rec.receivedAt);
+    return emit(fP, &rec);
+  }
+
+  CorNode* mdP    = corTreeLookup(attrP, "metadata");
+  CorNode* valueP = corTreeLookup(attrP, "value");
+
+  rec.attrType   = stringMember(attrP, "type");
+  rec.createdAt  = isoTimeParse(v2String(mdP, "dateCreated"));
+  rec.modifiedAt = isoTimeParse(v2String(mdP, "dateModified"));
+  rec.deletedAt  = isoTimeParse(v2String(mdP, "dateDeleted"));
+  rec.unitCode   = v2String(mdP, "unitCode");
+
+  const char* actionType = v2String(mdP, "actionType");
+  uint64_t    instKey    = fnv1a(cacheKey, attrName);
+
+  if ((rec.deletedAt != 0) || ((actionType != NULL) && (strcmp(actionType, "delete") == 0)))
+  {
+    int64_t at = (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt;
+
+    rec.op        = CornusOpDeleted;
+    rec.deletedAt = at;
+    rec.key       = fnv1aInt(fnv1a(entityKey, attrName), at);
+
+    changed(fP->cacheP, instKey, at);    // a value given after the deletion is new
+    return emit(fP, &rec);
+  }
+
+  if ((rec.modifiedAt != 0) && (changed(fP->cacheP, instKey, rec.modifiedAt) == false))
+    return 0;
+
+  rec.op = CornusOpUpdated;
+  if (valueP != NULL)
+    valueSet(fP, &rec, valueP);
+
+  //
+  // A Relationship's target(s) are an object, as NGSI-LD's are; geo:json is the geometry
+  //
+  if ((rec.attrType != NULL) && (strcmp(rec.attrType, "Relationship") == 0) && ((rec.valueKind == CornusValueText) || (rec.valueKind == CornusValueJson)))
+    rec.valueKind = CornusValueObject;
+  else if ((rec.attrType != NULL) && (strcmp(rec.attrType, "geo:json") == 0) && (rec.valueKind == CornusValueJson))
+    rec.geometry = rec.valueJson;
+
+  //
+  // The metadata that are not builtin: the record's sub-attributes
+  //
+  if ((mdP != NULL) && (mdP->type == CorObject))
+  {
+    CorNode* subAttrsP = NULL;
+    CorNode* nodeP     = mdP->value.head;
+
+    while (nodeP != NULL)
+    {
+      CorNode* nextP = nodeP->next;
+
+      if (inList(nodeP->name, builtinMdV2V) == false)
+      {
+        if (subAttrsP == NULL)
+          subAttrsP = corTreeObject(fP->allocP, NULL);
+
+        corTreeChildRemove(mdP, nodeP);
+        corTreeChildAdd(subAttrsP, nodeP);
+      }
+
+      nodeP = nextP;
+    }
+
+    if (subAttrsP != NULL)
+      rec.subAttrs = render(fP->allocP, subAttrsP);
+  }
+
+  rec.key = fnv1aInt(fnv1a(entityKey, attrName), (rec.modifiedAt != 0) ? rec.modifiedAt : rec.receivedAt);
+  return emit(fP, &rec);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// entityFlattenV2 -
+//
+static int entityFlattenV2(Flatten* fP, CorNode* entityP)
+{
+  if (entityP->type != CorObject)
+    return 0;
+
+  const char* entityId   = stringMember(entityP, "id");
+  const char* entityType = stringMember(entityP, "type");
+
+  if (entityId == NULL)
+  {
+    COR_W("a notified entity without id - skipped");
+    return 0;
+  }
+
+  uint64_t entityKey = fnv1a(fnv1a(fnv1a(keyBase(fP), fP->envP->servicePath), entityType), entityId);
+  uint64_t cacheKey  = fnv1a(fnv1a(fnv1a(fnv1a(0xcbf29ce484222325ULL, fP->envP->tenant), fP->envP->servicePath), entityType), entityId);
+
+  const char* alterationType = v2String(entityP, "alterationType");
+  if ((alterationType != NULL) && (strcmp(alterationType, "entityDelete") == 0))
+  {
+    CornusRecord rec;
+    int64_t      deletedAt = isoTimeParse(v2String(entityP, "dateDeleted"));
+
+    recordInit(fP, &rec, entityId, entityType);
+    rec.op         = CornusOpDeleted;
+    rec.deletedAt  = (deletedAt != 0) ? deletedAt : rec.receivedAt;
+    rec.createdAt  = isoTimeParse(v2String(entityP, "dateCreated"));
+    rec.modifiedAt = isoTimeParse(v2String(entityP, "dateModified"));
+    rec.key        = fnv1aInt(fnv1a(entityKey, NULL), rec.deletedAt);
+
+    return emit(fP, &rec);
+  }
+
+  for (CorNode* attrP = entityP->value.head; attrP != NULL; attrP = attrP->next)
+  {
+    if ((strcmp(attrP->name, "id") == 0) || (strcmp(attrP->name, "type") == 0) || (inList(attrP->name, builtinAttrV2V) == true))
+      continue;
+
+    if (attrFlattenV2(fP, entityId, entityType, entityKey, cacheKey, attrP->name, attrP) != 0)
+      return -1;
+  }
+
+  return 0;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // flattenEntry -
 //
 int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* allocP, FlattenRecordCb recordCb, void* ctx)
@@ -723,7 +904,8 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
 
   for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)
   {
-    if (entityFlatten(&f, entityP) != 0)
+    int rc = (envP->kind == 'V') ? entityFlattenV2(&f, entityP) : entityFlatten(&f, entityP);
+    if (rc != 0)
       return -1;
   }
 

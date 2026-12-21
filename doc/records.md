@@ -16,19 +16,20 @@ value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns
 
 | member | |
 |---|---|
-| `key` | 16 hex digits: a hash of source, tenant, entity id, attribute, datasetId and the change's time (`modifiedAt`, or `deletedAt`). The same change has the same key - in every sink, after any retry - so a reader removes duplicates by it |
+| `key` | 16 hex digits: a hash of source, tenant, (NGSIv2: service path and entity type,) entity id, attribute, datasetId and the change's time (`modifiedAt`, or `deletedAt`). The same change has the same key - in every sink, after any retry - so a reader removes duplicates by it |
 | `op` | `updated` (an attribute instance created or given a value - a notification does not tell the two apart), `deleted` (an attribute instance, or with no `attr` the entity), `gap` |
 | `source` | `--source`: which broker |
-| `tenant` | the tenant; absent for the default tenant |
+| `tenant` | the tenant (NGSIv2: the service); absent for the default tenant |
+| `servicePath` | NGSIv2: the entity's service path (`Fiware-ServicePath`, `/` when the broker gives none); absent for NGSI-LD |
 | `entityId`, `entityType` | the entity; several types comma-separated |
 | `attr` | the attribute's short name; absent for an entity deletion and a gap |
-| `attrType` | `Property`, `Relationship`, `GeoProperty`, `LanguageProperty`, `VocabProperty`, `JsonProperty`, `ListProperty`, `ListRelationship` |
+| `attrType` | `Property`, `Relationship`, `GeoProperty`, `LanguageProperty`, `VocabProperty`, `JsonProperty`, `ListProperty`, `ListRelationship`; NGSIv2: the attribute's type as the broker gives it (`Number`, `Text`, `Relationship`, `geo:json`, ...) |
 | `datasetId` | absent for the default instance |
 | `value` | the value: a number, a string, a boolean, or JSON - an object, an array, a LanguageProperty's map, a JsonProperty's `json`, a ListProperty's `valueList`, a VocabProperty's `vocab` |
 | `object` | a Relationship's target; several targets (an array, a ListRelationship's `objectList`) as a JSON array |
-| `geometry` | a GeoProperty's value, GeoJSON (also in `value`) |
+| `geometry` | a GeoProperty's value - NGSIv2: a `geo:json` attribute's - GeoJSON (also in `value`) |
 | `unitCode` | |
-| `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized |
+| `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized; NGSIv2: its metadata, without the builtin ones |
 | `observedAt`, `createdAt`, `modifiedAt`, `deletedAt` | the instance's times, ISO 8601 UTC with microseconds |
 | `gapFrom` | a gap's start: the hole is from `gapFrom` to `receivedAt` |
 | `receivedAt` | when cornus took the notification in |
@@ -46,6 +47,18 @@ Example, an update of a temperature:
 - **An attribute instance deleted**: `op` `deleted`, with `attr`, `datasetId` and `deletedAt`. The broker notifies
   it with the value `urn:ngsi-ld:null` (TS 104-175, clause 10); cornus writes no value.
 - **An entity deleted**: `op` `deleted`, no `attr`, `deletedAt`.
+
+## NGSIv2
+
+An NGSIv2 entity is named by its service path, type and id - the same id in two types, or in two service paths, is
+two entities, and their records have different keys. The times are the builtin metadata: `createdAt` from
+`dateCreated`, `modifiedAt` from `dateModified`, which tells a changed attribute from an unchanged one as NGSI-LD's
+`modifiedAt` does. `unitCode` is the metadata `unitCode`; the other metadata are `subAttrs`.
+
+Deletions: an attribute deleted is notified with the metadata `actionType` `delete`; an entity deleted with the
+builtin attribute `alterationType` `entityDelete`. `deletedAt` is the builtin `dateDeleted` where the broker gives
+one; a deletion without one - neither coraine 0.11.1 nor Orion 4.5.0 give it - is timed at its arrival
+(`deletedAt` = `receivedAt`). [Brokers](brokers.md#ngsiv2) says what each broker notifies.
 
 ## Gaps
 

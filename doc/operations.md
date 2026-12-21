@@ -23,8 +23,9 @@ the start: the subscriptions are made at the first check it answers, after a [ga
 that **refuses** a subscription does: that is a configuration to correct, said in the log.
 
 SIGTERM or SIGINT stop it cleanly: the subscription checks stop; the notifications on their way into the journal are
-written and answered 200, and any that arrive after the signal are answered 503 (the restart's gap covers them);
-each sink finishes the write it is in. Its subscriptions stay on the broker until their `expiresAt`
+written and answered 200, and any that arrive after the signal are answered 503; connections still waiting to be
+accepted when the listener closes are reset, unread. A notification cornus keeps has had its 200; the broker counts
+the others failed, and the restart's gap covers them. Each sink finishes the write it is in. Its subscriptions stay on the broker until their `expiresAt`
 (`--subscriptionTtl`, a day): a cornus started again within that time takes them up, and the time it was down is a
 gap.
 

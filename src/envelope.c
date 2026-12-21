@@ -54,9 +54,41 @@ static int64_t int64Get(const char* p)
 //
 // envelopeSize -
 //
-int envelopeSize(const char* tenant, const char* source, int bodyLen)
+int envelopeSize(const char* tenant, const char* source, const char* servicePath, int bodyLen)
 {
-  return ENVELOPE_FIXED + 2 + strlen(tenant) + 2 + strlen(source) + bodyLen;
+  return ENVELOPE_FIXED + 2 + strlen(tenant) + 2 + strlen(source) + 2 + strlen(servicePath) + bodyLen;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// stringPut / stringGet - a 16-bit little-endian length, then the bytes; stringGet: -1 if it does not fit
+//
+static int stringPut(char* p, const char* s)
+{
+  int len = strlen(s);
+
+  p[0] = len & 0xFF;
+  p[1] = (len >> 8) & 0xFF;
+  memcpy(&p[2], s, len);
+
+  return 2 + len;
+}
+
+static int stringGet(const char* data, int dataLen, int pos, char* buf, int bufSize)
+{
+  if (pos + 2 > dataLen)
+    return -1;
+
+  int len = (unsigned char) data[pos] | ((unsigned char) data[pos + 1] << 8);
+  if ((len >= bufSize) || (pos + 2 + len > dataLen))
+    return -1;
+
+  memcpy(buf, &data[pos + 2], len);
+  buf[len] = 0;
+
+  return 2 + len;
 }
 
 
@@ -65,26 +97,19 @@ int envelopeSize(const char* tenant, const char* source, int bodyLen)
 //
 // envelopeEncode -
 //
-int envelopeEncode(char* buf, int64_t receivedAt, char kind, int64_t gapFrom, const char* tenant, const char* source, const char* body, int bodyLen)
+int envelopeEncode(char* buf, int64_t receivedAt, char kind, int64_t gapFrom, const char* tenant, const char* source, const char* servicePath,
+                   const char* body, int bodyLen)
 {
-  int tenantLen = strlen(tenant);
-  int sourceLen = strlen(source);
-  int pos       = 0;
+  int pos = 0;
 
   buf[pos++] = ENVELOPE_VERSION;
   int64Put(&buf[pos], receivedAt);  pos += 8;
   buf[pos++] = kind;
   int64Put(&buf[pos], gapFrom);     pos += 8;
 
-  buf[pos++] = tenantLen & 0xFF;
-  buf[pos++] = (tenantLen >> 8) & 0xFF;
-  memcpy(&buf[pos], tenant, tenantLen);
-  pos += tenantLen;
-
-  buf[pos++] = sourceLen & 0xFF;
-  buf[pos++] = (sourceLen >> 8) & 0xFF;
-  memcpy(&buf[pos], source, sourceLen);
-  pos += sourceLen;
+  pos += stringPut(&buf[pos], tenant);
+  pos += stringPut(&buf[pos], source);
+  pos += stringPut(&buf[pos], servicePath);
 
   if (bodyLen > 0)
     memcpy(&buf[pos], body, bodyLen);
@@ -101,29 +126,29 @@ int envelopeEncode(char* buf, int64_t receivedAt, char kind, int64_t gapFrom, co
 //
 int envelopeDecode(const char* data, int dataLen, Envelope* envP)
 {
-  if ((dataLen < ENVELOPE_FIXED + 4) || (data[0] != ENVELOPE_VERSION))
+  int version = (dataLen > 0) ? data[0] : 0;
+
+  if ((dataLen < ENVELOPE_FIXED + 4) || (version < 1) || (version > ENVELOPE_VERSION))
     return -1;
 
   int pos = 1;
+  int n;
+
   envP->receivedAt = int64Get(&data[pos]);  pos += 8;
   envP->kind       = data[pos++];
   envP->gapFrom    = int64Get(&data[pos]);  pos += 8;
 
-  int tenantLen = (unsigned char) data[pos] | ((unsigned char) data[pos + 1] << 8);
-  pos += 2;
-  if ((tenantLen >= (int) sizeof(envP->tenant)) || (pos + tenantLen + 2 > dataLen))
-    return -1;
-  memcpy(envP->tenant, &data[pos], tenantLen);
-  envP->tenant[tenantLen] = 0;
-  pos += tenantLen;
+  if ((n = stringGet(data, dataLen, pos, envP->tenant, sizeof(envP->tenant))) < 0) return -1;
+  pos += n;
+  if ((n = stringGet(data, dataLen, pos, envP->source, sizeof(envP->source))) < 0) return -1;
+  pos += n;
 
-  int sourceLen = (unsigned char) data[pos] | ((unsigned char) data[pos + 1] << 8);
-  pos += 2;
-  if ((sourceLen >= (int) sizeof(envP->source)) || (pos + sourceLen > dataLen))
-    return -1;
-  memcpy(envP->source, &data[pos], sourceLen);
-  envP->source[sourceLen] = 0;
-  pos += sourceLen;
+  envP->servicePath[0] = 0;
+  if (version >= 2)                      // version 1 had no service path
+  {
+    if ((n = stringGet(data, dataLen, pos, envP->servicePath, sizeof(envP->servicePath))) < 0) return -1;
+    pos += n;
+  }
 
   envP->body    = &data[pos];
   envP->bodyLen = dataLen - pos;

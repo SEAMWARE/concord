@@ -159,20 +159,40 @@ static void requestCb(CorHttpConn* connP)
     return;
   }
 
-  int prefixLen = sizeof("/notify/") - 1;
-  int sourceLen = strlen(cornus.source);
+  //
+  // /notify/<source>: NGSI-LD; /notify/<source>/v2: NGSIv2 - cornus wrote the URL into each subscription it made
+  //
+  int  prefixLen = sizeof("/notify/") - 1;
+  int  sourceLen = strlen(cornus.source);
+  int  ldLen     = prefixLen + sourceLen;
+  bool v2        = false;
 
   if ((connP->method.len != sizeof("POST") - 1) || (strncmp(connP->method.s, "POST", sizeof("POST") - 1) != 0) ||
-      (connP->path.len != prefixLen + sourceLen) || (strncmp(connP->path.s, "/notify/", prefixLen) != 0) ||
+      (connP->path.len < ldLen) || (strncmp(connP->path.s, "/notify/", prefixLen) != 0) ||
       (strncmp(connP->path.s + prefixLen, cornus.source, sourceLen) != 0))
   {
     corHttpResponseStatus(connP, 404);
     return;
   }
 
-  const char* tenant = corHttpHeader(connP, "NGSILD-Tenant");
+  if (connP->path.len == ldLen + (int) sizeof("/v2") - 1 && strncmp(connP->path.s + ldLen, "/v2", sizeof("/v2") - 1) == 0)
+    v2 = true;
+  else if (connP->path.len != ldLen)
+  {
+    corHttpResponseStatus(connP, 404);
+    return;
+  }
+
+  //
+  // The tenant: NGSILD-Tenant, or NGSIv2's service; an NGSIv2 entity is also in a service path ("/" when not given)
+  //
+  const char* tenant      = corHttpHeader(connP, (v2 == true) ? "Fiware-Service" : "NGSILD-Tenant");
+  const char* servicePath = (v2 == true) ? corHttpHeader(connP, "Fiware-ServicePath") : "";
+
   if (tenant == NULL)
     tenant = "";
+  if ((servicePath == NULL) || (servicePath[0] == 0))
+    servicePath = (v2 == true) ? "/" : "";
 
   if (refusing == true)
   {
@@ -188,7 +208,7 @@ static void requestCb(CorHttpConn* connP)
     return;
   }
 
-  int   entryLen = envelopeSize(tenant, cornus.source, connP->body.len);
+  int   entryLen = envelopeSize(tenant, cornus.source, servicePath, connP->body.len);
   char* entry    = malloc(entryLen);
 
   if (entry == NULL)
@@ -199,7 +219,7 @@ static void requestCb(CorHttpConn* connP)
   }
 
   int64_t now = nowNs();
-  envelopeEncode(entry, now, 'N', 0, tenant, cornus.source, connP->body.s, connP->body.len);
+  envelopeEncode(entry, now, (v2 == true) ? 'V' : 'N', 0, tenant, cornus.source, servicePath, connP->body.s, connP->body.len);
 
   //
   // The tenant's open gap ends here: its record goes into the journal just before this notification
@@ -207,10 +227,10 @@ static void requestCb(CorHttpConn* connP)
   int64_t gapFrom = subsGapTake(tenant);
   if (gapFrom != 0)
   {
-    int   gapLen = envelopeSize(tenant, cornus.source, 0);
+    int   gapLen = envelopeSize(tenant, cornus.source, "", 0);
     char* gap    = malloc(gapLen);
 
-    envelopeEncode(gap, now, 'G', gapFrom, tenant, cornus.source, NULL, 0);
+    envelopeEncode(gap, now, 'G', gapFrom, tenant, cornus.source, "", NULL, 0);
     if (enqueue(NULL, gap, gapLen) == false)
     {
       free(gap);
@@ -333,13 +353,13 @@ static void* journalThread(void* argP)
 //
 int receiverGap(const char* tenant, int64_t gapFrom)
 {
-  int   entryLen = envelopeSize(tenant, cornus.source, 0);
+  int   entryLen = envelopeSize(tenant, cornus.source, "", 0);
   char  entry[512];
 
   if (entryLen > (int) sizeof(entry))
     return -1;
 
-  envelopeEncode(entry, nowNs(), 'G', gapFrom, tenant, cornus.source, NULL, 0);
+  envelopeEncode(entry, nowNs(), 'G', gapFrom, tenant, cornus.source, "", NULL, 0);
 
   return journalAppend(entry, entryLen, NULL);
 }

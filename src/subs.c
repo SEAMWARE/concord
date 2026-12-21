@@ -51,6 +51,7 @@
 #include <stdio.h>                       // snprintf, fopen
 #include <stdlib.h>                      // malloc, free
 #include <string.h>                      // strcmp, strdup, strtok_r
+#include <strings.h>                     // strcasecmp
 #include <unistd.h>                      // usleep, gethostname
 #include <pthread.h>                     // pthread_t
 
@@ -90,6 +91,7 @@ typedef struct Selection
   bool      allTypes;             // the default: entities [{"type": "*"}]
   bool      typeFallback;         // the broker refused "*": the entities are the broker's types
   char*     typesSeen;            // the rendered types list the subscription was last given (typeFallback)
+  bool      v2;                   // an NGSIv2 subscription: json is its subject (entities, condition)
 } Selection;
 
 
@@ -102,6 +104,8 @@ static int64_t     lastGoodV[TENANTS_MAX];      // per tenant: the last check th
 static int64_t     gapOpenV[TENANTS_MAX];       // per tenant: the start of the open gap; 0: none
 static pthread_mutex_t gapMutex = PTHREAD_MUTEX_INITIALIZER;
 static char        notifyUri[1024];
+static char        notifyUriV2[1100];
+static char*       v2IdV[TENANTS_MAX][SELECTIONS_MAX][2];   // NGSIv2: the broker's ids of each selection's two subscriptions
 static pthread_t   checkTid;
 static bool        checkStarted = false;
 
@@ -116,6 +120,7 @@ typedef struct BrokerAnswer
   int       status;               // 0: no answer
   CorNode*  body;                 // parsed, in allocP; NULL if none or not JSON
   char*     text;
+  char*     location;             // the Location header, in allocP; NULL if none
 } BrokerAnswer;
 
 
@@ -124,19 +129,20 @@ typedef struct BrokerAnswer
 //
 // brokerRequest - one request to the broker's NGSI-LD API
 //
-static bool brokerRequest(CorAlloc* allocP, CorRestVerb verb, const char* path, const char* tenant, const char* body, BrokerAnswer* answerP)
+static bool brokerRequest(CorAlloc* allocP, bool v2, CorRestVerb verb, const char* path, const char* tenant, const char* body, BrokerAnswer* answerP)
 {
-  CorRestKeyValue headers[4];
+  CorRestKeyValue headers[5];
   int             headerCount = 0;
   char*           link        = NULL;
 
   answerP->status = 0;
   answerP->body   = NULL;
-  answerP->text   = NULL;
+  answerP->text     = NULL;
+  answerP->location = NULL;
 
   int   urlLen = strlen(cornus.brokerUrl) + strlen(path) + 32;
   char* url    = corAlloc(allocP, urlLen);
-  snprintf(url, urlLen, "%s/ngsi-ld/v1%s", cornus.brokerUrl, path);
+  snprintf(url, urlLen, "%s%s%s", cornus.brokerUrl, (v2 == true) ? "/v2" : "/ngsi-ld/v1", path);
 
   headers[headerCount].key   = (char*) "Accept";
   headers[headerCount].value = (char*) "application/json";
@@ -151,15 +157,27 @@ static bool brokerRequest(CorAlloc* allocP, CorRestVerb verb, const char* path, 
 
   if ((tenant != NULL) && (tenant[0] != 0))
   {
-    headers[headerCount].key   = (char*) "NGSILD-Tenant";
+    headers[headerCount].key   = (char*) ((v2 == true) ? "Fiware-Service" : "NGSILD-Tenant");
     headers[headerCount].value = (char*) tenant;
+    ++headerCount;
+  }
+
+  //
+  // NGSIv2: the subscriptions are made for every service path ("/#"), and found again with it (a list is narrowed to
+  // the subscriptions of exactly the service path asked for). Not on a PATCH, which refuses the wildcard (Orion), nor
+  // on a request by id, where the id alone names the subscription.
+  //
+  if ((v2 == true) && ((verb == CorVerbPost) || (strncmp(path, "/subscriptions?", sizeof("/subscriptions?") - 1) == 0)))
+  {
+    headers[headerCount].key   = (char*) "Fiware-ServicePath";
+    headers[headerCount].value = (char*) "/#";
     ++headerCount;
   }
 
   //
   // The types and attributes of the selections are short names under --jsonldContext: the broker expands them with it
   //
-  if ((cornus.jsonldContext != NULL) && (cornus.jsonldContext[0] != 0))
+  if ((v2 == false) && (cornus.jsonldContext != NULL) && (cornus.jsonldContext[0] != 0))
   {
     int linkLen = strlen(cornus.jsonldContext) + 100;
     link        = corAlloc(allocP, linkLen);
@@ -194,6 +212,16 @@ static bool brokerRequest(CorAlloc* allocP, CorRestVerb verb, const char* path, 
   }
 
   answerP->status = rP->statusCode;
+
+  for (int ix = 0; ix < rP->headerCount; ix++)
+  {
+    if ((rP->headerV[ix].key != NULL) && (strcasecmp(rP->headerV[ix].key, "Location") == 0) && (rP->headerV[ix].value != NULL))
+    {
+      int len = strlen(rP->headerV[ix].value);
+      answerP->location = corAlloc(allocP, len + 1);
+      memcpy(answerP->location, rP->headerV[ix].value, len + 1);
+    }
+  }
 
   if ((rP->body != NULL) && (rP->bodyLen > 0))
   {
@@ -323,7 +351,7 @@ static bool typesFallback(CorAlloc* allocP, int selectionIx, const char* tenant)
   Selection*   selP = &selectionV[selectionIx];
   BrokerAnswer answer;
 
-  if ((brokerRequest(allocP, CorVerbGet, "/types", tenant, NULL, &answer) == false) || (answer.status != 200) || (answer.body == NULL))
+  if ((brokerRequest(allocP, false, CorVerbGet, "/types", tenant, NULL, &answer) == false) || (answer.status != 200) || (answer.body == NULL))
   {
     COR_W("the broker's entity types could not be read (%d)", answer.status);
     return false;
@@ -375,11 +403,11 @@ static bool typesFallback(CorAlloc* allocP, int selectionIx, const char* tenant)
 
 // -----------------------------------------------------------------------------
 //
-// subscriptionEnsure - create the subscription, or bring the existing one up to what this run wants
+// subscriptionEnsureLd - create the subscription, or bring the existing one up to what this run wants
 //
 // 1: done; 0: the broker refused it (the selection, the URL: a configuration to correct); -1: the broker did not answer
 //
-static int subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* tenant)
+static int subscriptionEnsureLd(CorAlloc* allocP, int selectionIx, const char* tenant)
 {
   Selection*   selP = &selectionV[selectionIx];
   BrokerAnswer answer;
@@ -391,7 +419,7 @@ static int subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* ten
   {
     char* body = subscriptionBody(allocP, selectionIx, true);
 
-    if (brokerRequest(allocP, CorVerbPost, "/subscriptions", tenant, body, &answer) == false)
+    if (brokerRequest(allocP, false, CorVerbPost, "/subscriptions", tenant, body, &answer) == false)
       return -1;
 
     if (answer.status == 201)
@@ -406,7 +434,7 @@ static int subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* ten
       snprintf(path, sizeof(path), "/subscriptions/%s", id);
 
       body = subscriptionBody(allocP, selectionIx, false);
-      if (brokerRequest(allocP, CorVerbPatch, path, tenant, body, &answer) == false)
+      if (brokerRequest(allocP, false, CorVerbPatch, path, tenant, body, &answer) == false)
         return -1;
 
       if ((answer.status == 204) || (answer.status == 200))
@@ -442,9 +470,9 @@ static int subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* ten
 
 // -----------------------------------------------------------------------------
 //
-// subscriptionCheck - read it back: gone, expiring, failing? 1: there, 0: gone, -1: the broker did not answer
+// subscriptionCheckLd - read it back: gone, expiring, failing? 1: there, 0: gone, -1: the broker did not answer
 //
-static int subscriptionCheck(CorAlloc* allocP, int selectionIx, const char* tenant)
+static int subscriptionCheckLd(CorAlloc* allocP, int selectionIx, const char* tenant)
 {
   Selection*   selP = &selectionV[selectionIx];
   BrokerAnswer answer;
@@ -454,7 +482,7 @@ static int subscriptionCheck(CorAlloc* allocP, int selectionIx, const char* tena
   subscriptionId(selectionIx, id, sizeof(id));
   snprintf(path, sizeof(path), "/subscriptions/%s", id);
 
-  if (brokerRequest(allocP, CorVerbGet, path, tenant, NULL, &answer) == false)
+  if (brokerRequest(allocP, false, CorVerbGet, path, tenant, NULL, &answer) == false)
     return -1;
 
   if (answer.status == 404)
@@ -475,7 +503,7 @@ static int subscriptionCheck(CorAlloc* allocP, int selectionIx, const char* tena
   if ((selP->typeFallback == true) && (typesFallback(allocP, selectionIx, tenant) == true))
   {
     COR_I("the broker's entity types changed - subscription %s follows", id);
-    subscriptionEnsure(allocP, selectionIx, tenant);
+    subscriptionEnsureLd(allocP, selectionIx, tenant);
     return 1;
   }
 
@@ -505,13 +533,381 @@ static int subscriptionCheck(CorAlloc* allocP, int selectionIx, const char* tena
     isoTimeRender(nowNs() + (int64_t) cornus.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
     snprintf(body, sizeof(body), "{\"expiresAt\":\"%s\"}", expiresAt);
 
-    if ((brokerRequest(allocP, CorVerbPatch, path, tenant, body, &answer) == false) || ((answer.status != 204) && (answer.status != 200)))
+    if ((brokerRequest(allocP, false, CorVerbPatch, path, tenant, body, &answer) == false) || ((answer.status != 204) && (answer.status != 200)))
       COR_W("subscription %s could not be renewed (%d)", id, answer.status);
     else
       COR_T(30, "subscription %s renewed to %s", id, expiresAt);
   }
 
   return 1;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// NGSIv2 - two subscriptions per selection: the changes (entityCreate, entityChange: every attribute, with the
+// builtin metadata that time them and actionType "delete" for an attribute deleted), and the deletions (entityDelete,
+// with the builtin attribute alterationType: a broker notifies an entity deleted only to a subscription that names
+// it). The broker gives the ids; cornus finds its subscriptions again by their description,
+// cornus:<source>:<n>:changes and cornus:<source>:<n>:deletions.
+//
+static const char* v2RoleV[2] = { "changes", "deletions" };
+
+static void v2Description(int selectionIx, int role, char* buf, int bufLen)
+{
+  snprintf(buf, bufLen, "cornus:%s:%d:%s", cornus.source, selectionIx, v2RoleV[role]);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Body - the whole NGSIv2 subscription
+//
+static char* v2Body(CorAlloc* allocP, int selectionIx, int role)
+{
+  CorNode* subP      = corTreeObject(allocP, NULL);
+  CorNode* subjectP  = corTreeObject(allocP, "subject");
+  CorNode* selTree   = parse(allocP, selectionV[selectionIx].json);
+  CorNode* conditionP = NULL;
+  char     description[512];
+  char     expires[64];
+
+  v2Description(selectionIx, role, description, sizeof(description));
+  corTreeChildAdd(subP, corTreeString(allocP, "description", description));
+
+  //
+  // The selection's entities and condition (attrs, expression, ...) - cornus sets the alteration types
+  //
+  for (CorNode* nodeP = selTree->value.head; nodeP != NULL; )
+  {
+    CorNode* nextP = nodeP->next;
+
+    if ((strcmp(nodeP->name, "condition") == 0) && (nodeP->type == CorObject))
+      conditionP = nodeP;
+    else
+      corTreeChildAdd(subjectP, nodeP);
+
+    nodeP = nextP;
+  }
+
+  if (conditionP == NULL)
+    conditionP = corTreeObject(allocP, "condition");
+  else
+  {
+    CorNode* oldP = corTreeLookup(conditionP, "alterationTypes");
+    if (oldP != NULL)
+      corTreeChildRemove(conditionP, oldP);
+  }
+
+  CorNode* typesP = corTreeArray(allocP, "alterationTypes");
+  if (role == 0)
+  {
+    corTreeChildAdd(typesP, corTreeString(allocP, NULL, "entityCreate"));
+    corTreeChildAdd(typesP, corTreeString(allocP, NULL, "entityChange"));
+  }
+  else
+    corTreeChildAdd(typesP, corTreeString(allocP, NULL, "entityDelete"));
+
+  corTreeChildAdd(conditionP, typesP);
+  corTreeChildAdd(subjectP, conditionP);
+  corTreeChildAdd(subP, subjectP);
+
+  CorNode* notificationP = corTreeObject(allocP, "notification");
+  CorNode* httpP         = corTreeObject(allocP, "http");
+  CorNode* metadataP     = corTreeArray(allocP, "metadata");
+
+  corTreeChildAdd(httpP, corTreeString(allocP, "url", notifyUriV2));
+  corTreeChildAdd(notificationP, httpP);
+  corTreeChildAdd(notificationP, corTreeString(allocP, "attrsFormat", "normalized"));
+
+  corTreeChildAdd(metadataP, corTreeString(allocP, NULL, "dateCreated"));
+  corTreeChildAdd(metadataP, corTreeString(allocP, NULL, "dateModified"));
+  corTreeChildAdd(metadataP, corTreeString(allocP, NULL, "dateDeleted"));
+  corTreeChildAdd(metadataP, corTreeString(allocP, NULL, "actionType"));
+  corTreeChildAdd(metadataP, corTreeString(allocP, NULL, "*"));
+  corTreeChildAdd(notificationP, metadataP);
+
+  if (role == 0)
+    corTreeChildAdd(notificationP, corTreeBoolean(allocP, "onlyChangedAttrs", true));
+  else
+  {
+    CorNode* attrsP = corTreeArray(allocP, "attrs");
+    corTreeChildAdd(attrsP, corTreeString(allocP, NULL, "alterationType"));
+    corTreeChildAdd(attrsP, corTreeString(allocP, NULL, "dateCreated"));
+    corTreeChildAdd(attrsP, corTreeString(allocP, NULL, "dateModified"));
+    corTreeChildAdd(attrsP, corTreeString(allocP, NULL, "dateDeleted"));
+    corTreeChildAdd(notificationP, attrsP);
+  }
+  corTreeChildAdd(subP, notificationP);
+
+  isoTimeRender(nowNs() + (int64_t) cornus.subscriptionTtl * 1000000000LL, expires, sizeof(expires));
+  corTreeChildAdd(subP, corTreeString(allocP, "expires", expires));
+  corTreeChildAdd(subP, corTreeString(allocP, "status", "active"));
+
+  return render(allocP, subP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2IdSet -
+//
+static void v2IdSet(int tenantIx, int selectionIx, int role, const char* id)
+{
+  if (v2IdV[tenantIx][selectionIx][role] != NULL)
+    free(v2IdV[tenantIx][selectionIx][role]);
+
+  v2IdV[tenantIx][selectionIx][role] = (id != NULL) ? strdup(id) : NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Find - the broker's id of the subscription, by its description; 1: found, 0: not there, -1: no answer
+//
+static int v2Find(CorAlloc* allocP, int selectionIx, int tenantIx, int role)
+{
+  char description[512];
+
+  v2Description(selectionIx, role, description, sizeof(description));
+
+  for (int offset = 0; ; offset += 1000)
+  {
+    BrokerAnswer answer;
+    char         path[64];
+
+    snprintf(path, sizeof(path), "/subscriptions?limit=1000&offset=%d", offset);
+    if (brokerRequest(allocP, true, CorVerbGet, path, tenantV[tenantIx], NULL, &answer) == false)
+      return -1;
+
+    if ((answer.status != 200) || (answer.body == NULL) || (answer.body->type != CorArray))
+    {
+      COR_W("the broker's subscriptions could not be listed (tenant '%s'): %d", tenantV[tenantIx], answer.status);
+      return -1;
+    }
+
+    int n = 0;
+    for (CorNode* subP = answer.body->value.head; subP != NULL; subP = subP->next, n++)
+    {
+      CorNode* descP = corTreeLookup(subP, "description");
+      CorNode* idP   = corTreeLookup(subP, "id");
+
+      if ((descP != NULL) && (descP->type == CorString) && (strcmp(descP->value.s, description) == 0) && (idP != NULL) && (idP->type == CorString))
+      {
+        v2IdSet(tenantIx, selectionIx, role, idP->value.s);
+        return 1;
+      }
+    }
+
+    if (n < 1000)
+      return 0;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Ensure - create one of the two subscriptions, or bring it up to what this run wants (and active)
+//
+// 1: done; 0: refused; -1: no answer
+//
+static int v2Ensure(CorAlloc* allocP, int selectionIx, int tenantIx, int role)
+{
+  const char*  tenant = tenantV[tenantIx];
+  BrokerAnswer answer;
+  char         description[512];
+
+  v2Description(selectionIx, role, description, sizeof(description));
+
+  if (v2IdV[tenantIx][selectionIx][role] == NULL)
+  {
+    if (v2Find(allocP, selectionIx, tenantIx, role) == -1)
+      return -1;
+  }
+
+  char* body = v2Body(allocP, selectionIx, role);
+
+  if (v2IdV[tenantIx][selectionIx][role] != NULL)
+  {
+    char path[600];
+    snprintf(path, sizeof(path), "/subscriptions/%s", v2IdV[tenantIx][selectionIx][role]);
+
+    if (brokerRequest(allocP, true, CorVerbPatch, path, tenant, body, &answer) == false)
+      return -1;
+
+    if ((answer.status == 204) || (answer.status == 200))
+    {
+      COR_I("subscription %s (%s, tenant '%s') brought up to date", v2IdV[tenantIx][selectionIx][role], description, tenant);
+      return 1;
+    }
+
+    if (answer.status != 404)
+    {
+      COR_E("subscription %s (%s) could not be updated: %d %s", v2IdV[tenantIx][selectionIx][role], description, answer.status,
+            (answer.text != NULL) ? answer.text : "");
+      return 0;
+    }
+
+    v2IdSet(tenantIx, selectionIx, role, NULL);      // gone since it was found: made anew
+  }
+
+  if (brokerRequest(allocP, true, CorVerbPost, "/subscriptions", tenant, body, &answer) == false)
+    return -1;
+
+  if (answer.status != 201)
+  {
+    COR_E("subscription %s could not be created: %d %s", description, answer.status, (answer.text != NULL) ? answer.text : "");
+    return 0;
+  }
+
+  //
+  // The id: the last segment of the Location (/v2/subscriptions/<id>); without one, the list says it
+  //
+  const char* slash = (answer.location != NULL) ? strrchr(answer.location, '/') : NULL;
+  if ((slash != NULL) && (slash[1] != 0))
+    v2IdSet(tenantIx, selectionIx, role, &slash[1]);
+  else if (v2Find(allocP, selectionIx, tenantIx, role) != 1)
+    COR_W("subscription %s was created, but its id is not known yet", description);
+
+  COR_I("subscription %s (%s, tenant '%s') created", (v2IdV[tenantIx][selectionIx][role] != NULL) ? v2IdV[tenantIx][selectionIx][role] : "?",
+        description, tenant);
+  return 1;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Check - read one of the two back: 1: there and active, 0: gone or not active (no notifications), -1: no answer
+//
+static int v2Check(CorAlloc* allocP, int selectionIx, int tenantIx, int role)
+{
+  const char*  tenant = tenantV[tenantIx];
+  BrokerAnswer answer;
+  char         description[512];
+  char         path[600];
+
+  v2Description(selectionIx, role, description, sizeof(description));
+
+  if (v2IdV[tenantIx][selectionIx][role] == NULL)
+  {
+    int found = v2Find(allocP, selectionIx, tenantIx, role);
+    if (found != 1)
+    {
+      if (found == 0)
+        COR_W("subscription %s (tenant '%s') is not on the broker - created; the changes since the last check may be missing", description, tenant);
+      return found;
+    }
+  }
+
+  snprintf(path, sizeof(path), "/subscriptions/%s", v2IdV[tenantIx][selectionIx][role]);
+  if (brokerRequest(allocP, true, CorVerbGet, path, tenant, NULL, &answer) == false)
+    return -1;
+
+  if (answer.status == 404)
+  {
+    COR_W("subscription %s (%s, tenant '%s') is not on the broker - created; the changes since the last check may be missing",
+          v2IdV[tenantIx][selectionIx][role], description, tenant);
+    v2IdSet(tenantIx, selectionIx, role, NULL);
+    return 0;
+  }
+
+  if ((answer.status != 200) || (answer.body == NULL))
+  {
+    COR_W("subscription %s (%s, tenant '%s') could not be read: %d", v2IdV[tenantIx][selectionIx][role], description, tenant, answer.status);
+    return 1;
+  }
+
+  //
+  // Not active (a maxFailsLimit someone set, expired, or set inactive): the broker notifies nothing - made active
+  // again by v2Ensure, with a gap
+  //
+  CorNode* statusP = corTreeLookup(answer.body, "status");
+  if ((statusP != NULL) && (statusP->type == CorString) && (strcmp(statusP->value.s, "active") != 0))
+  {
+    COR_W("subscription %s (%s, tenant '%s') is %s - made active again; the changes since the last check may be missing",
+          v2IdV[tenantIx][selectionIx][role], description, tenant, statusP->value.s);
+    return 0;
+  }
+
+  CorNode* notificationP = corTreeLookup(answer.body, "notification");
+  CorNode* failsP        = (notificationP != NULL) ? corTreeLookup(notificationP, "failsCounter") : NULL;
+  if ((failsP != NULL) && (failsP->type == CorInt) && (failsP->value.i > 0))
+    COR_W("subscription %s (%s, tenant '%s'): the broker's last %lld notification(s) failed", v2IdV[tenantIx][selectionIx][role], description, tenant,
+          failsP->value.i);
+
+  //
+  // Renewed when less than three checks are left before it expires
+  //
+  CorNode* expiresP = corTreeLookup(answer.body, "expires");
+  int64_t  expires  = ((expiresP != NULL) && (expiresP->type == CorString)) ? isoTimeParse(expiresP->value.s) : 0;
+
+  if ((expires != 0) && (expires - nowNs() < (int64_t) cornus.checkInterval * 3 * 1000000000LL))
+  {
+    char expiresAt[64];
+    char body[128];
+
+    isoTimeRender(nowNs() + (int64_t) cornus.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
+    snprintf(body, sizeof(body), "{\"expires\":\"%s\"}", expiresAt);
+
+    if ((brokerRequest(allocP, true, CorVerbPatch, path, tenant, body, &answer) == false) || ((answer.status != 204) && (answer.status != 200)))
+      COR_W("subscription %s could not be renewed (%d)", v2IdV[tenantIx][selectionIx][role], answer.status);
+  }
+
+  return 1;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// subscriptionEnsure - a selection's subscription(s) for a tenant: 1 done, 0 refused, -1 no answer
+//
+static int subscriptionEnsure(CorAlloc* allocP, int selectionIx, int tenantIx)
+{
+  if (selectionV[selectionIx].v2 == false)
+    return subscriptionEnsureLd(allocP, selectionIx, tenantV[tenantIx]);
+
+  int rc = 1;
+  for (int role = 0; role < 2; role++)
+  {
+    int r = v2Ensure(allocP, selectionIx, tenantIx, role);
+    if (r == 0)
+      rc = 0;
+    else if ((r == -1) && (rc == 1))
+      rc = -1;
+  }
+
+  return rc;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// subscriptionCheck - a selection's subscription(s) for a tenant: 1 all there, 0 one gone, -1 no answer
+//
+static int subscriptionCheck(CorAlloc* allocP, int selectionIx, int tenantIx)
+{
+  if (selectionV[selectionIx].v2 == false)
+    return subscriptionCheckLd(allocP, selectionIx, tenantV[tenantIx]);
+
+  int rc = 1;
+  for (int role = 0; role < 2; role++)
+  {
+    int r = v2Check(allocP, selectionIx, tenantIx, role);
+    if (r == -1)
+      return -1;
+    if (r == 0)
+      rc = 0;
+  }
+
+  return rc;
 }
 
 
@@ -599,7 +995,7 @@ static void* checkThread(void* argP)
       {
         corAllocBufferReset(&alloc, true);
 
-        int there = subscriptionCheck(&alloc, sIx, tenantV[tIx]);
+        int there = subscriptionCheck(&alloc, sIx, tIx);
 
         if (there == -1)
           answered = false;
@@ -607,7 +1003,7 @@ static void* checkThread(void* argP)
         {
           allThere = false;
           corAllocBufferReset(&alloc, true);
-          subscriptionEnsure(&alloc, sIx, tenantV[tIx]);
+          subscriptionEnsure(&alloc, sIx, tIx);
         }
       }
 
@@ -693,6 +1089,25 @@ static bool selectionsSet(CorAlloc* allocP)
         return false;
       }
 
+      //
+      // "ngsi": "ld" or "v2" - the selection's API (default --ngsi); not a member of the subscription
+      //
+      const char* ngsi  = cornus.ngsi;
+      CorNode*    ngsiP = corTreeLookup(selP, "ngsi");
+      if (ngsiP != NULL)
+      {
+        if (ngsiP->type == CorString)
+          ngsi = ngsiP->value.s;
+        corTreeChildRemove(selP, ngsiP);
+      }
+
+      if ((strcmp(ngsi, "ld") != 0) && (strcmp(ngsi, "v2") != 0))
+      {
+        COR_E("the selection file %s: \"ngsi\" is \"ld\" or \"v2\", not '%s'", cornus.selectionFile, ngsi);
+        return false;
+      }
+
+      selectionV[selections].v2   = (strcmp(ngsi, "v2") == 0);
       selectionV[selections].json = strdup(render(allocP, selP));
       ++selections;
     }
@@ -700,6 +1115,16 @@ static bool selectionsSet(CorAlloc* allocP)
     return true;
   }
 
+  if ((strcmp(cornus.ngsi, "ld") != 0) && (strcmp(cornus.ngsi, "v2") != 0))
+  {
+    COR_E("--ngsi is ld or v2, not '%s'", cornus.ngsi);
+    return false;
+  }
+
+  //
+  // NGSI-LD: {"type": T}, "*" every entity. NGSIv2: {"idPattern": ".*", "type": T}, no type for every entity.
+  //
+  bool     v2        = (strcmp(cornus.ngsi, "v2") == 0);
   CorNode* selTree   = corTreeObject(allocP, NULL);
   CorNode* entitiesP = corTreeArray(allocP, "entities");
   char*    types     = strdup(((cornus.entityTypes != NULL) && (cornus.entityTypes[0] != 0)) ? cornus.entityTypes : "*");
@@ -708,7 +1133,12 @@ static bool selectionsSet(CorAlloc* allocP)
   for (char* type = strtok_r(types, ",", &save); type != NULL; type = strtok_r(NULL, ",", &save))
   {
     CorNode* selectorP = corTreeObject(allocP, NULL);
-    corTreeChildAdd(selectorP, corTreeString(allocP, "type", type));
+
+    if (v2 == true)
+      corTreeChildAdd(selectorP, corTreeString(allocP, "idPattern", ".*"));
+    if ((v2 == false) || (strcmp(type, "*") != 0))
+      corTreeChildAdd(selectorP, corTreeString(allocP, "type", type));
+
     corTreeChildAdd(entitiesP, selectorP);
   }
 
@@ -716,6 +1146,7 @@ static bool selectionsSet(CorAlloc* allocP)
 
   selectionV[0].json     = strdup(render(allocP, selTree));
   selectionV[0].allTypes = (strcmp(types, "*") == 0);
+  selectionV[0].v2       = v2;
   selections             = 1;
 
   free(types);
@@ -747,6 +1178,7 @@ bool subsStart(void)
       snprintf(host, sizeof(host), "localhost");
     snprintf(notifyUri, sizeof(notifyUri), "http://%s:%d/notify/%s", host, cornus.port, cornus.source);
   }
+  snprintf(notifyUriV2, sizeof(notifyUriV2), "%s/v2", notifyUri);
 
   //
   // The tenants, and their open gaps. Under gapMutex: a subscription of an earlier run may notify the receiver
@@ -794,7 +1226,7 @@ bool subsStart(void)
     for (int sIx = 0; sIx < selections; sIx++)
     {
       corAllocBufferReset(&alloc, true);
-      int rc = subscriptionEnsure(&alloc, sIx, tenantV[tIx]);
+      int rc = subscriptionEnsure(&alloc, sIx, tIx);
       if (rc == 0)
         refused = true;
       else if (rc == -1)
@@ -808,10 +1240,16 @@ bool subsStart(void)
     return false;
 
   aliveWrite(now);
+
+  int subscriptions = 0;                 // an NGSIv2 selection has two: changes, deletions
+  for (int sIx = 0; sIx < selections; sIx++)
+    subscriptions += (selectionV[sIx].v2 == true) ? 2 : 1;
+  subscriptions *= tenants;
+
   if (unanswered == 0)
-    COR_I("%d subscription(s) on %s, notifying %s", tenants * selections, cornus.brokerUrl, notifyUri);
+    COR_I("%d subscription(s) on %s, notifying %s", subscriptions, cornus.brokerUrl, notifyUri);
   else
-    COR_W("the broker (%s) does not answer: %d of %d subscription(s) are made when it does, every %d s", cornus.brokerUrl,
+    COR_W("the broker (%s) does not answer: %d selection(s) of %d are subscribed when it does, every %d s", cornus.brokerUrl,
           unanswered, tenants * selections, cornus.checkInterval);
 
   if (pthread_create(&checkTid, NULL, checkThread, NULL) != 0)

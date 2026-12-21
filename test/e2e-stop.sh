@@ -9,8 +9,11 @@
 # without one, and nothing here needs it). Each journal write is held 300 ms (--testJournalDelay), so the stop always
 # finds notifications on their way into the journal.
 #
-#   1  every notification answered: 200 (in the journal) or 503 (cornus stopping) - never a connection dropped
-#      without an answer, which a broker counts as failed for a notification cornus may well have kept
+#   1  no notification in the history that was not answered 200: a notification cornus kept has had its 200 sent. A
+#      notification kept but left without an answer - the broker counts it failed, though cornus has it - fails this.
+#      Notifications answered 503 (cornus stopping), and connections still waiting to be accepted when the listener
+#      closes (reset by the kernel: never read), are not in the history - the broker counts them failed, the restart's
+#      gap covers them.
 #   2  every notification answered 200 is in the history after a restart
 #
 #   test/e2e-stop.sh <workDir>
@@ -62,14 +65,16 @@ total=$(wc -l < "$work/answers" | tr -d ' ')
 oks=$(command grep -c ' 200 0$' "$work/answers")
 other=$(command grep -v -c ' 200 0$\| 503 0$' "$work/answers")
 echo "        ($total notification(s): $oks answered 200, $(command grep -c ' 503 0$' "$work/answers") 503, $other no answer)"
-check "1 every notification answered"   "$other" 0
 
 start log2 ""
 sleep 3
 kill -TERM $pid; wait $pid 2>/dev/null
-missing=$(comm -23 <(command grep ' 200 0$' "$work/answers" | cut -d' ' -f1 | sort) \
-                   <(command grep -o '"entityId":"[^"]*"' "$work/records.jsonl" | cut -d'"' -f4 | sort -u) | wc -l | tr -d ' ')
-check "2 every 200 in the history"      "$missing" 0
+
+command grep -o '"entityId":"[^"]*"' "$work/records.jsonl" | cut -d'"' -f4 | sort -u > "$work/history"
+kept=$(comm -12 <(command grep -v ' 200 0$' "$work/answers" | cut -d' ' -f1 | sort) "$work/history" | wc -l | tr -d ' ')
+missing=$(comm -23 <(command grep ' 200 0$' "$work/answers" | cut -d' ' -f1 | sort) "$work/history" | wc -l | tr -d ' ')
+check "1 nothing in the history without its 200" "$kept" 0
+check "2 every 200 in the history"               "$missing" 0
 
 [ $failures = 0 ] && echo "e2e-stop: all OK" || echo "e2e-stop: $failures FAILED"
 exit $failures

@@ -22,7 +22,7 @@ history from there.
   moves on only when its write is durable. Where the history may have a hole - cornus down, a subscription lost, a
   notification refused - a gap record says so, with its start and end.
 - **One record per change**, with a key that is the same every time: duplicates are harmless.
-- **Any broker** - cornus needs nothing beyond NGSI-LD subscriptions.
+- **Any broker** - cornus needs nothing beyond NGSI-LD subscriptions, or NGSIv2's.
 - **Sinks are plugins** with a small C interface.
 
 Facts:
