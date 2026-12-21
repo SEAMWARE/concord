@@ -1,0 +1,38 @@
+site_name: cornus
+site_url: https://cornus.readthedocs.io
+repo_url: https://github.com/SEAMWARE/cornus
+site_description: cornus - NGSI-LD history from any broker into data sinks
+docs_dir: doc
+site_dir: html
+markdown_extensions: [toc, fenced_code, tables, admonition, footnotes]
+use_directory_urls: false
+theme: readthedocs
+extra_css: ["https://fiware.org/style/fiware_readthedocs.css"]
+
+# A link to a page or an anchor that does not exist is a warning - and a warning fails the build (--strict, and
+# fail_on_warning on Read the Docs)
+validation:
+  omitted_files: warn
+  absolute_links: info
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Quick start: quick-start.md
+  - Installation & Administration: installation.md
+  - Command-line options: options.md
+  - What is kept - subscriptions and selections: selections.md
+  - The record: records.md
+  - Sinks: sinks.md
+  - Gaps, duplicates and what "no loss" means: guarantees.md
+  - Operating cornus: operations.md
+  - Brokers: brokers.md
+  - Design: design.md
+  - Writing a sink: writing-a-sink.md
+  - Building from source: building.md
+  - Testing: testing.md
+  - Roadmap: roadmap.md
+  - FIWARE GE checklist: fiware-ge-checklist.md
+  - History:
+      - Design: history/design.md
