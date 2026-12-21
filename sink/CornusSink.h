@@ -34,7 +34,7 @@
 
 
 
-#define CORNUS_SINK_ABI_VERSION  1
+#define CORNUS_SINK_ABI_VERSION  2       // 2: servicePath
 
 
 
@@ -77,15 +77,18 @@ typedef enum CornusValueKind
 //
 typedef struct CornusRecord
 {
-  uint64_t         key;            // the duplicate key: a hash of source, tenant, entity id, attr, datasetId, modifiedAt (or deletedAt)
+  uint64_t         key;            // the duplicate key: a hash of source, tenant, (NGSIv2: service path, entity type,) entity id, attr,
+                                   // datasetId, modifiedAt (or deletedAt)
   CornusOp         op;
 
   const char*      source;         // which broker (cornus's name for it)
-  const char*      tenant;         // NULL: the default tenant
+  const char*      tenant;         // NULL: the default tenant (NGSIv2: the service, Fiware-Service)
+  const char*      servicePath;    // NGSIv2 only (Fiware-ServicePath): with the type and the id, it names the entity; NULL for NGSI-LD
   const char*      entityId;
   const char*      entityType;     // short name(s), comma-separated when the entity has several
   const char*      attr;           // short name; NULL for an entity-level record (entity deleted, gap)
-  const char*      attrType;       // Property, Relationship, GeoProperty, LanguageProperty, VocabProperty, JsonProperty, ListProperty, ListRelationship
+  const char*      attrType;       // Property, Relationship, GeoProperty, LanguageProperty, VocabProperty, JsonProperty, ListProperty, ListRelationship;
+                                   // NGSIv2: the attribute's type as given (Number, Text, Relationship, geo:json, ...)
   const char*      datasetId;      // NULL: the default instance
 
   CornusValueKind  valueKind;
@@ -97,7 +100,7 @@ typedef struct CornusRecord
   const char*      geometry;       // a GeoProperty's value as GeoJSON text (also in valueJson)
 
   const char*      unitCode;
-  const char*      subAttrs;       // the sub-attributes as a compact JSON object; NULL: none
+  const char*      subAttrs;       // the sub-attributes (NGSIv2: the metadata) as a compact JSON object; NULL: none
 
   int64_t          observedAt;
   int64_t          createdAt;

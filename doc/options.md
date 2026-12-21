@@ -27,6 +27,7 @@ cornus's own. `--sinks` and `--pluginDir` are read first (from the command line,
 | `--source` | `CORNUS_SOURCE` | string | `broker` | cornus's name for that broker: in every record, and in the notification path /notify/&lt;source&gt; |
 | `--tenants` | `CORNUS_TENANTS` | string | - | comma-separated tenants; '-' is the default tenant (empty: the default tenant only) |
 | `--entityTypes` (`-t`) | `CORNUS_ENTITYTYPES` | string | `*` | the entity types whose history is kept, comma-separated; '*' every entity |
+| `--ngsi` | `CORNUS_NGSI` | string | `ld` | the subscriptions' API: ld (NGSI-LD) or v2 (NGSIv2) - for --entityTypes, and the selections that have no \"ngsi\" member |
 | `--selectionFile` | `CORNUS_SELECTIONFILE` | string | - | a JSON array of selections (entities, watchedAttributes, q, geoQ, ...), one subscription each - instead of --entityTypes |
 | `--jsonldContext` | `CORNUS_JSONLDCONTEXT` | string | - | the @context (URL) of the selections' names, and of the records' short names |
 | `--checkInterval` | `CORNUS_CHECKINTERVAL` | duration (s) | 30 | how often the subscriptions are read back (seconds, or ISO 8601: PT1M) |

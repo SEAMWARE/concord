@@ -7,7 +7,8 @@
 #
 # Needs coraine on the PATH (each test runs a copy of it as its broker, on port 1036) and the ports 8668-8669 free.
 # The parquet test runs where sinks/parquet.so was built; the kafka test where a Kafka answers on localhost:9092 in
-# the docker container KAFKA_CONTAINER (default cornus-kafka) - otherwise each is skipped, and said so.
+# the docker container KAFKA_CONTAINER (default cornus-kafka); the NGSIv2 test runs against coraine (its ngsiv2 API
+# plugin) and, where Docker runs, against Orion - otherwise each is skipped, and said so.
 #
 #   test/run.sh [workDir]        (default: a new directory under /tmp; each test's files in a sub-directory)
 #
@@ -19,7 +20,7 @@ failed=""
 
 command -v coraine > /dev/null || { echo "run.sh: coraine is not on the PATH"; exit 1; }
 
-for t in guarantees keys stop parquet kafka; do
+for t in guarantees keys stop v2 v2-orion parquet kafka; do
   if [ $t = parquet ] && [ ! -f "$here/../sinks/parquet.so" ]; then
     echo "=== e2e-$t: SKIPPED (no sinks/parquet.so - DuckDB not found at build time)"; continue
   fi
@@ -27,8 +28,17 @@ for t in guarantees keys stop parquet kafka; do
     echo "=== e2e-$t: SKIPPED (no Kafka container ${KAFKA_CONTAINER:-cornus-kafka})"; continue
   fi
 
+  if [ $t = v2-orion ] && ! docker info > /dev/null 2>&1; then
+    echo "=== e2e-v2 (orion): SKIPPED (no Docker)"; continue
+  fi
+
   echo "=== e2e-$t"
-  "$here/e2e-$t.sh" "$work/$t" || failed="$failed $t"
+  case $t in
+    v2)        "$here/e2e-v2.sh" "$work/$t" coraine; rc=$?
+               if [ $rc = 77 ]; then echo "=== e2e-v2 (coraine): SKIPPED (no ngsiv2 API plugin)"; elif [ $rc != 0 ]; then failed="$failed $t"; fi ;;
+    v2-orion)  "$here/e2e-v2.sh" "$work/$t" orion   || failed="$failed $t" ;;
+    *)         "$here/e2e-$t.sh" "$work/$t"         || failed="$failed $t" ;;
+  esac
 done
 
 echo

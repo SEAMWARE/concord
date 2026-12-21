@@ -1,7 +1,7 @@
 # Brokers
 
-cornus talks to a broker only through the NGSI-LD API (ETSI GS CIM 009, now TS 104-175 and TS 104-176), so any
-broker that implements subscriptions can be its source. What it uses:
+cornus talks to a broker only through the NGSI-LD API (ETSI GS CIM 009, now TS 104-175 and TS 104-176) - or
+NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be its source. What it uses of NGSI-LD:
 
 | | used for | without it |
 |---|---|---|
@@ -20,10 +20,38 @@ broker that implements subscriptions can be its source. What it uses:
 
 | broker | version | |
 |---|---|---|
-| [coraine](https://coraine.readthedocs.io) | 0.11.1 | every test of [Testing](testing.md); all of the table above |
+| [coraine](https://coraine.readthedocs.io) | 0.11.1 | every test of [Testing](testing.md); all of the table above; NGSIv2 with its `ngsiv2` API plugin |
+| [Orion](https://fiware-orion.readthedocs.io) | 4.5.0 | NGSIv2 (`e2e-v2.sh`) |
 
 Other brokers are not tested yet. A report of cornus with another broker - working or not - is welcome as a
 [GitHub issue](https://github.com/SEAMWARE/cornus/issues).
+
+## NGSIv2
+
+With `--ngsi v2` (or a selection's `"ngsi": "v2"`), cornus subscribes through NGSIv2 ([Selections](selections.md#ngsiv2)).
+What it uses:
+
+| | used for |
+|---|---|
+| `POST /v2/subscriptions`, the id in `Location`; `GET /v2/subscriptions` | creating its subscriptions, and finding them again after a restart (by `description`) |
+| `PATCH` and `GET /v2/subscriptions/{id}` | bringing them up to date; the checks: gone, not `active`, `failsCounter`, `expires` |
+| `condition.alterationTypes` | changes (`entityCreate`, `entityChange`) and deletions (`entityDelete`) apart |
+| the builtin metadata `dateCreated`, `dateModified`, `actionType` | the times, and a changed attribute from an unchanged one |
+| the builtin attribute `alterationType` | an entity deletion |
+| `Fiware-Service`, `Fiware-ServicePath` (`/#` for the subscriptions) | tenants, and the service path of every record |
+
+What the two tested brokers notify:
+
+| | coraine 0.11.1 (`ngsiv2` plugin) | Orion 4.5.0 |
+|---|---|---|
+| an attribute created, updated | yes | yes |
+| an attribute deleted | `actionType` `delete`: a deletion record | not named: **no record** - the history from Orion has no attribute deletions |
+| an entity deleted | yes | yes |
+| the time of a deletion (`dateDeleted`) | no: timed at arrival | no: timed at arrival |
+| the same id in two types or service paths | refused: one entity per id | two entities |
+| entity ids | URIs only | any NGSIv2 id |
+
+A broker that speaks both APIs gives the complete history - every deletion, with its time - through NGSI-LD.
 
 ## coraine
 

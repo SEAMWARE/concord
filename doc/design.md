@@ -16,7 +16,9 @@ delivery thread per sink, and the subscription checker.
 ## The listener
 
 `POST /notify/<source>` copies the body into an **envelope** - a version byte, the time it was received, the kind
-(`N` a notification, `G` a gap), the tenant (`NGSILD-Tenant`), the source - queues it, and suspends the connection:
+(`N` an NGSI-LD notification, `V` an NGSIv2 one, `G` a gap), the tenant (`NGSILD-Tenant`, or NGSIv2's `Fiware-Service`),
+the source, NGSIv2's service path (`Fiware-ServicePath`) - queues it, and suspends the connection. NGSIv2's come to
+`POST /notify/<source>/v2`, the URL cornus wrote into its NGSIv2 subscriptions. The connection is suspended:
 the event loop never waits for a disk. If the tenant has an open gap, a gap envelope is queued just before it.
 `GET /health` is answered on the loop.
 

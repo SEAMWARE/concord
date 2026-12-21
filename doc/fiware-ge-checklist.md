@@ -73,7 +73,8 @@ Last verified against the repository: **2026-12-21**.
   QuantumLeap. cornus is one of them: it makes the history of what a broker holds and puts it in third-party
   storage.
 - **Northbound**, it is an NGSI-LD **subscriber**: any broker of the chapter - coraine, Orion-LD, Scorpio, Stellio -
-  is its source, through subscriptions it creates and keeps, and notifications over HTTP.
+  is its source, through subscriptions it creates and keeps, and notifications over HTTP. It subscribes through
+  NGSIv2 as well, so Orion's history is kept the same way.
 - **Southbound**, it writes to the systems that analyse history: Kafka (Spark Structured Streaming, Flink, Snowflake's
   connector), Parquet files (Spark, DuckDB, a data lake), JSON lines. More sinks are plugins
   ([Roadmap](roadmap.md): PostGIS for GIS, object storage).

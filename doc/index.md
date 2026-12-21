@@ -42,7 +42,7 @@ history from there.
 
 In the FIWARE architecture cornus is a context-data connector in the **Core Context Management** chapter, with
 Draco, Cosmos and QuantumLeap: it turns the context a broker holds into its history, kept elsewhere. It talks to the
-broker only through the NGSI-LD API, so any broker of the chapter can be its source.
+broker only through the NGSI-LD API - or NGSIv2's - so any broker of the chapter can be its source.
 
 ## Where to start
 

@@ -163,7 +163,7 @@ static void* parquetInit(const char* name, const CornusSinkHost* hostP)
   //
   if ((sql(sP, "SET TimeZone = 'UTC'", __FUNCTION__, __LINE__) == false) ||
       (sql(sP, "CREATE TABLE batch ("
-               "day VARCHAR, key VARCHAR, op VARCHAR, source VARCHAR, tenant VARCHAR, entityId VARCHAR, entityType VARCHAR,"
+               "day VARCHAR, key VARCHAR, op VARCHAR, source VARCHAR, tenant VARCHAR, servicePath VARCHAR, entityId VARCHAR, entityType VARCHAR,"
                "attr VARCHAR, attrType VARCHAR, datasetId VARCHAR,"
                "valueNumber DOUBLE, valueInteger BIGINT, valueBool BOOLEAN, valueText VARCHAR, valueJson VARCHAR, object VARCHAR,"
                "geometry VARCHAR, unitCode VARCHAR, subAttrs VARCHAR,"
@@ -280,6 +280,7 @@ static int parquetWrite(void* sinkP, const CornusRecord* recordV, int records)
     duckdb_append_varchar(appender, (rP->op == CornusOpUpdated) ? "updated" : (rP->op == CornusOpDeleted) ? "deleted" : "gap");
     appendText(appender, rP->source);
     appendText(appender, rP->tenant);
+    appendText(appender, rP->servicePath);
     appendText(appender, rP->entityId);
     appendText(appender, rP->entityType);
     appendText(appender, rP->attr);
@@ -343,7 +344,7 @@ static int parquetWrite(void* sinkP, const CornusRecord* recordV, int records)
     }
 
     snprintf(stmt, sizeof(stmt),
-             "COPY (SELECT key, op, source, tenant, entityId, entityType, attr, attrType, datasetId,"
+             "COPY (SELECT key, op, source, tenant, servicePath, entityId, entityType, attr, attrType, datasetId,"
              " valueNumber, valueInteger, valueBool, valueText, valueJson, object, geometry, unitCode, subAttrs,"
              " observedAt::TIMESTAMPTZ AS observedAt, createdAt::TIMESTAMPTZ AS createdAt, modifiedAt::TIMESTAMPTZ AS modifiedAt,"
              " deletedAt::TIMESTAMPTZ AS deletedAt, receivedAt::TIMESTAMPTZ AS receivedAt, gapFrom::TIMESTAMPTZ AS gapFrom"

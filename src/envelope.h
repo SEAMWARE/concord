@@ -25,27 +25,31 @@
 //
 //   byte 0       ENVELOPE_VERSION
 //   bytes 1-8    receivedAt, int64 nanoseconds, little-endian
-//   byte 9       kind: 'N' a notification, 'G' a gap (no body: the history has a hole from gapFrom to receivedAt)
+//   byte 9       kind: 'N' / 'V' a notification, 'G' a gap (no body: the history has a hole from gapFrom to receivedAt)
 //   bytes 10-17  gapFrom (kind 'G'), else 0
 //   2 + n        tenant (length, then the bytes; length 0: the default tenant)
 //   2 + n        source
+//   2 + n        service path (version 2 on; NGSIv2's Fiware-ServicePath, length 0 for NGSI-LD)
 //   the rest     the body
+//
+// kind 'N' is an NGSI-LD notification, 'V' an NGSIv2 one. Entries of version 1 (no service path) are still read.
 //
 #include <stdint.h>                      // int64_t
 
 
 
-#define ENVELOPE_VERSION  1
+#define ENVELOPE_VERSION  2
 
 
 
 typedef struct Envelope
 {
   int64_t      receivedAt;
-  char         kind;           // 'N' or 'G'
+  char         kind;           // 'N' NGSI-LD, 'V' NGSIv2, 'G' a gap
   int64_t      gapFrom;
   char         tenant[256];    // "" = default
   char         source[128];
+  char         servicePath[1024];  // NGSIv2; "" for NGSI-LD
   const char*  body;           // into the journal entry (NUL-terminated there)
   int          bodyLen;
 } Envelope;
@@ -55,8 +59,9 @@ typedef struct Envelope
 //
 // envelopeEncode - the entry into buf (bufSize at least envelopeSize(...)); returns its length
 //
-extern int  envelopeSize(const char* tenant, const char* source, int bodyLen);
-extern int  envelopeEncode(char* buf, int64_t receivedAt, char kind, int64_t gapFrom, const char* tenant, const char* source, const char* body, int bodyLen);
+extern int  envelopeSize(const char* tenant, const char* source, const char* servicePath, int bodyLen);
+extern int  envelopeEncode(char* buf, int64_t receivedAt, char kind, int64_t gapFrom, const char* tenant, const char* source, const char* servicePath,
+                           const char* body, int bodyLen);
 
 //
 // envelopeDecode - 0: ok, -1: not an envelope this build understands

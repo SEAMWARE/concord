@@ -35,6 +35,7 @@ typedef struct Cornus
   char*        notifyUrl;         // how the broker reaches cornus (default http://<hostname>:<port>)
   char*        tenants;           // comma-separated; "" = the default tenant only
   char*        entityTypes;       // comma-separated; "*" (default) = every entity
+  char*        ngsi;              // "ld" (default) or "v2": the subscriptions' API, for the selections that do not say
   char*        selectionFile;     // a JSON array of selections (entities, watchedAttributes, q, geoQ) - instead of entityTypes
   char*        jsonldContext;     // the @context the broker compacts the notifications with (the record's short names)
   char*        journalDir;
