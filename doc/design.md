@@ -86,8 +86,8 @@ keeps its start, so that a second restart does not shorten it.
 ## Stopping
 
 SIGTERM: the checker stops; the listener refuses new notifications (503); the journal writer writes and answers
-what is queued, and the event loop sends those answers before it stops; each sink finishes its write and is closed;
-the journal is closed.
+what is queued, and the event loop sends those answers before it stops - a connection the listener has not
+accepted by then is reset by the kernel, unread; each sink finishes its write and is closed; the journal is closed.
 
 ## Sinks as plugins
 
