@@ -1,0 +1,198 @@
+#!/bin/bash
+#
+# FILE            e2e-guarantees.sh - what cornus promises, each case forced
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Against a throwaway coraine (ramDB), into the jsonl sink:
+#
+#   1  a create: one record per attribute
+#   2  an update: a record for the changed attribute only (the notification carries all four)
+#   3  the sink down (--jsonlFailWhile) while three updates come: nothing written meanwhile; when it is back, the
+#      three records, and no other (the change cache rolled back with each failed batch)
+#   4  cornus stopped, an update made, cornus started: the sink goes on from its cursor - none of the records of
+#      before written again. The broker, having seen a notification fail, may drop the next ones for a while
+#      (the endpoint's cooldown, --cooldown); updates every 2 s until one comes through, and just before it a gap record, from the last
+#      check before the stop to that notification
+#   5  a torn journal tail (bytes appended to the newest segment, as a crash in a write leaves them): cut at the
+#      start, the journal goes on
+#   6  the journal full (--journalMaxMb 1, the sink down): 503 to the broker, said in the log
+#   7  the broker down for two subscription checks: no gap record (a broker that does not answer says nothing of its
+#      subscriptions); back, empty (ramDB): the subscription found gone, created again, and with the first change
+#      one gap record
+#
+#   test/e2e-guarantees.sh <workDir>      (default: a new directory under /tmp)
+#
+# Ports: BROKER_PORT (1036) and CORNUS_PORT_E2E (8668).
+#
+set -u
+
+#
+# The broker runs from a copy named coraine-e2e: a "killall coraine" (a coraine rebuild, "make di") does not reach it,
+# and a rebuild does not change the binary under the test
+#
+brokerBin=""
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+work=${1:-$(mktemp -d)}
+brokerPort=${BROKER_PORT:-1036}
+cornusPort=${CORNUS_PORT_E2E:-8668}
+url=http://localhost:$brokerPort/ngsi-ld/v1
+records=$work/records.jsonl
+failFile=$work/sink-down
+failures=0
+cornusPid=
+
+\rm -rf "$work/journal" "$records" "$failFile" "$work"/cornus*.log "$work"/cornus*.out
+mkdir -p "$work"
+
+ok()     { echo "OK      $1"; }
+failed() { echo "FAILED  $1"; failures=$((failures + 1)); }
+check()  { if [ "$2" = "$3" ]; then ok "$1"; else failed "$1 (got '$2', expected '$3')"; fi; }
+
+count()  { [ -f "$records" ] && wc -l < "$records" | tr -d ' ' || echo 0; }
+keys()   { [ -f "$records" ] && command grep -o '"key":"[0-9a-f]*"' "$records" | sort | uniq | wc -l | tr -d ' ' || echo 0; }
+lastOps(){ tail -n "$1" "$records" | python3 -c 'import sys, json; print(" ".join(r["op"] + ":" + r.get("attr", "-") for r in map(json.loads, sys.stdin)))'; }
+logged() { command grep -q -- "$2" "$1" && echo yes || echo no; }
+
+req()    { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$url$2" -H 'Content-Type: application/json' ${3:+--data-binary "$3"}; }
+
+#
+# untilThrough <first value> - a temperature update every 2 s until one is written (at most 45 s); echoes its value
+#
+untilThrough()
+{
+  local v=$1 n=$(count) end=$((SECONDS + 45))
+  while [ $SECONDS -lt $end ]; do
+    temp $v
+    sleep 2
+    command grep -q "\"value\":$v[,}]" "$records" && { echo $v; return; }
+    v=$((v + 1))
+  done
+  echo none
+}
+
+cornusStart()
+{
+  local n=$1; shift
+  "$here/cornus" --brokerUrl http://localhost:$brokerPort --port $cornusPort --notifyUrl http://localhost:$cornusPort \
+                 --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$records" \
+                 --jsonlFailWhile "$failFile" --logDir "$work/log$n" --checkInterval 2 "$@" > "$work/cornus$n.out" 2>&1 &
+  cornusPid=$!
+  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$cornusPort/health && break; sleep 0.1; done
+  sleep 0.5
+}
+
+cornusStop()
+{
+  kill $cornusPid 2>/dev/null; wait $cornusPid 2>/dev/null
+  cornusPid=
+}
+
+waitCount()   # waitCount <n> <seconds>: until the records file has n lines
+{
+  local end=$((SECONDS + $2))
+  while [ $SECONDS -lt $end ]; do [ "$(count)" -ge "$1" ] && return; sleep 0.2; done
+}
+
+mkdir -p "$work/log1" "$work/log2" "$work/log3" "$work/log4" "$work/log5"
+
+mkdir -p "$work"; brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"
+"$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
+brokerPid=$!
+for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+
+E=urn:ngsi-ld:Machine:M1
+temp() { req PATCH /entities/$E/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
+
+# ---------------------------------------------------------------------------------------------------------------
+cornusStart 1
+
+check "1 create: 201"                   "$(req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":20},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"}}")" 201
+waitCount 4 5
+check "1 create: four records"          "$(count)" 4
+
+temp 21
+waitCount 5 5
+sleep 0.5
+check "2 update: one record more"       "$(count)" 5
+check "2 update: it is the temperature" "$(lastOps 1)" "updated:temperature"
+
+# ---------------------------------------------------------------------------------------------------------------
+touch "$failFile"
+temp 22; sleep 0.2; temp 23; sleep 0.2; temp 24
+sleep 2
+check "3 sink down: nothing written"    "$(count)" 5
+\rm -f "$failFile"
+waitCount 8 40
+sleep 1
+check "3 sink back: three records"      "$(count)" 8
+check "3 sink back: all temperature"    "$(lastOps 3)" "updated:temperature updated:temperature updated:temperature"
+check "3 no duplicates"                 "$(keys)" 8
+check "3 the failures were logged"      "$(logged "$work/log1/cornus.log" 'not written')" yes
+
+# ---------------------------------------------------------------------------------------------------------------
+cornusStop
+temp 25                                  # notified to nobody
+before=$(count)
+cornusStart 2
+sleep 1
+check "4 restart: nothing written again" "$(count)" $before
+v=$(untilThrough 26)
+check "4 an update comes through"        "$([ "$v" != none ] && echo yes || echo no)" yes
+[ "$v" != none ] && echo "        (the first through: update $((v - 25)), 2 s apart)"
+#
+# Just before it, the gap. After a gap nothing is known to be unchanged: the notification gives every attribute -
+# the temperature new, the three others with the keys of their earlier records (a sink that keys on them drops them)
+#
+check "4 the gap, then every attribute"  "$(tail -n 5 "$records" | python3 -c 'import sys, json; print(" ".join(sorted(r["op"] + ":" + r.get("attr", "-") for r in map(json.loads, sys.stdin))))')" "gap:- updated:line updated:location updated:status updated:temperature"
+check "4 after the gap: one new key"     "$(keys)" $((before + 2))
+
+# ---------------------------------------------------------------------------------------------------------------
+cornusStop
+seg=$(ls "$work"/journal/*.jnl | tail -1)
+printf 'CNUS\x40\x00\x00\x00torn' >> "$seg"
+cornusStart 3
+check "5 torn tail: cut, said in the log" "$(logged "$work/log3/cornus.log" 'cut off')" yes
+v=$(untilThrough $((v + 100)))
+check "5 torn tail: the journal goes on" "$([ "$v" != none ] && echo yes || echo no)" yes
+
+# ---------------------------------------------------------------------------------------------------------------
+cornusStop
+\rm -rf "$work/journal"
+touch "$failFile"
+cornusStart 4 --journalMaxMb 1
+big=$(head -c 300000 /dev/zero | tr '\0' 'x')
+for i in 1 2 3 4 5; do
+  echo "{\"blob\":{\"type\":\"Property\",\"value\":\"$i$big\"}}" > "$work/blob.json"
+  req PATCH /entities/$E/attrs "@$work/blob.json" > /dev/null
+  sleep 0.3
+done
+sleep 1
+check "6 journal full: 503, logged"     "$(logged "$work/log4/cornus.log" 'the journal is full')" yes
+\rm -f "$failFile"
+
+# ---------------------------------------------------------------------------------------------------------------
+cornusStop
+\rm -rf "$work/journal" "$records"
+mkdir -p "$work/log5"
+cornusStart 5
+kill $brokerPid; wait $brokerPid 2>/dev/null
+sleep 5                                   # two checks, --checkInterval 2
+check "7 broker down: no gap record"    "$(count)" 0
+"$brokerBin" -p $brokerPort -db ramDB > "$work/coraine2.out" 2>&1 &
+brokerPid=$!
+for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+sleep 3                                   # a check: the subscription is gone, created again
+check "7 broker back: recreated, logged" "$(logged "$work/log5/cornus.log" 'is gone')" yes
+req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":30}}" > /dev/null
+waitCount 2 5
+sleep 0.5
+check "7 one gap, then the create"      "$(lastOps 9)" "gap:- updated:temperature"
+
+cornusStop
+kill $brokerPid; wait $brokerPid 2>/dev/null
+
+[ $failures = 0 ] && echo "e2e-guarantees: all OK" || echo "e2e-guarantees: $failures FAILED"
+exit $failures
