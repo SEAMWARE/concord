@@ -20,6 +20,9 @@
 #   8  the deletions subscription set inactive: active again, a third gap
 #   9  the same NGSIv2 notification, its times fixed, posted to cornus directly: again in the same service path, no
 #      record (unchanged); in another service path, or for another type, a record each - and three keys
+#  10  deletions with the builtin dateDeleted, posted to cornus directly: an attribute ({"type": "None", "value": null},
+#      actionType delete, the metadata dateDeleted) and an entity (alterationType entityDelete, the attribute
+#      dateDeleted) - each record's deletedAt is the broker's dateDeleted, not the arrival
 #
 #   test/e2e-v2.sh <workDir> coraine|orion
 #
@@ -56,9 +59,13 @@ if [ "$brokerKind" = orion ]; then
   docker rm -f cornus-e2e-orion cornus-e2e-mongo > /dev/null 2>&1
   docker network create cornus-e2e > /dev/null 2>&1
   docker run -d --name cornus-e2e-mongo --network cornus-e2e mongo:8.2 > /dev/null
-  docker run -d --name cornus-e2e-orion --network cornus-e2e --add-host=host.docker.internal:host-gateway -p $brokerPort:1026 \
-             "${ORION_IMAGE:-fiware/orion:4.5.0}" -dbURI mongodb://cornus-e2e-mongo > /dev/null
   brokerStop() { docker rm -f cornus-e2e-orion cornus-e2e-mongo > /dev/null 2>&1; docker network rm cornus-e2e > /dev/null 2>&1; }
+  if ! docker run -d --name cornus-e2e-orion --network cornus-e2e --add-host=host.docker.internal:host-gateway -p $brokerPort:1026 \
+              "${ORION_IMAGE:-fiware/orion:4.5.0}" -dbURI mongodb://cornus-e2e-mongo > /dev/null; then
+    echo "FAILED  the Orion container did not start (port $brokerPort in use?) - nothing tested"
+    brokerStop
+    exit 1
+  fi
 else
   brokerPort=${BROKER_PORT:-1036}
   notifyHost=localhost
@@ -77,6 +84,12 @@ for i in $(seq 1 300); do curl -s -o /dev/null "${H[@]}" "$B/entities" && break;
 if [ "$brokerKind" = coraine ] && command grep -q "API plugin 'ngsiv2'.*not found" "$work/coraine.out"; then
   echo "        (skipped: this coraine has no ngsiv2 API plugin)"
   exit 77
+fi
+
+if ! curl -s -o /dev/null "${H[@]}" "$B/entities"; then
+  echo "FAILED  the broker ($brokerKind) does not answer on $brokerPort - nothing tested"
+  brokerStop
+  exit 1
 fi
 
 subsList() { curl -s "${H[@]}" -H 'Fiware-ServicePath: /#' "$B/subscriptions?limit=1000"; }
@@ -214,6 +227,17 @@ check "9 another service path: a record"         "$(records)" $((base + 2))
 notify /k Pump > /dev/null
 check "9 another type: a record"                 "$(records)" $((base + 3))
 check "9 three keys"                             "$(lastRecords 3 | command grep -o '"key":"[0-9a-f]*"' | sort -u | wc -l | tr -d ' ')" 3
+
+#
+# 10  deletions with dateDeleted
+#
+post() { curl -s -o /dev/null "${H[@]}" -H 'Fiware-ServicePath: /k' "${J[@]}" -X POST http://localhost:$port/notify/broker/v2 -d "$1"; sleep 0.5; }
+post '{"subscriptionId":"x","data":[{"id":"urn:ngsi-ld:Machine:K1","type":"Machine","temp":{"type":"None","value":null,
+       "metadata":{"actionType":{"type":"Text","value":"delete"},"dateDeleted":{"type":"DateTime","value":"2026-12-21T12:30:00.000Z"}}}}]}'
+check "10 an attribute deleted at its dateDeleted" "$(lastRecords 1 | command grep -c '"op":"deleted".*"attr":"temp".*"deletedAt":"2026-12-21T12:30:00.000000Z"')" 1
+post '{"subscriptionId":"x","data":[{"id":"urn:ngsi-ld:Machine:K1","type":"Machine",
+       "alterationType":{"type":"Text","value":"entityDelete"},"dateDeleted":{"type":"DateTime","value":"2026-12-21T12:31:00.000Z"}}]}'
+check "10 an entity deleted at its dateDeleted"    "$(lastRecords 1 | command grep '"op":"deleted"' | command grep -v '"attr"' | command grep -c '"deletedAt":"2026-12-21T12:31:00.000000Z"')" 1
 
 cornusStop
 brokerStop
