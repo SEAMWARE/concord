@@ -1,0 +1,69 @@
+# Gaps, duplicates and what "no loss" means
+
+**Once cornus has answered a notification, its records reach every sink.** Before that point a change can be
+missed, and where it may have been, cornus writes a gap record. Every record can arrive more than once; its key is
+the same each time.
+
+## Taken in
+
+A notification is answered **200 only once it is in the journal, on disk** (written and fsync'd). From then on:
+
+- each sink is given its records until its `write` reports them durable - a sink that is down gets them when it is
+  back, however long that takes, as long as the journal can hold the backlog;
+- a cornus that crashes or is killed reads the journal again from each sink's cursor when it starts;
+- a half-written entry at the end of the journal (a crash in the middle of a write) is cut off at the start - it was
+  never answered 200, so the broker counted that notification as failed.
+
+The journal is deleted only up to the slowest sink's cursor. When it holds `--journalMaxMb` that the slowest sink has
+not written, new notifications are answered **503**; a notification over 16 MiB is answered **413**. The broker does
+not send a refused notification again: a [gap](#gaps).
+
+## Gaps
+
+NGSI-LD has no replay: a notification that failed is not sent again. What changed while cornus could not take
+notifications is not in its history. cornus cannot know what it missed; it knows **when** it may have missed
+something, and writes that down as a **gap record**: `op: gap`, the source, the tenant, and the hole from `gapFrom`
+to `receivedAt`.
+
+cornus writes one:
+
+- **after it was stopped** (or crashed): from the last subscription check before the stop to the first notification
+  that comes through after the start;
+- **after a subscription was found gone** - deleted, or lost by a broker that restarted without keeping it: from the
+  last check that found it to the first notification after it was created again;
+- **after a broker that did not answer at cornus's start** answers: cornus starts without its subscriptions and
+  makes them at the first check the broker answers - the gap runs from cornus's start to the first notification;
+- **after it refused a notification** - 503 (the journal full), 413 (over 16 MiB), 500 (the journal could not be
+  written): from the first refused to the next notification taken in.
+
+A gap ends with the first notification that comes through, not when cornus starts or recreates the subscription:
+after a notification failed, a broker sends none for the endpoint's cooldown (`--cooldown`, 1 s - cornus sets it in
+each subscription; a broker's own default may be much longer). A broker that does not answer cornus's checks makes
+no gap: that says nothing about its subscriptions, and a broker that is down changes nothing.
+
+After a gap the next notification of each entity gives a record for every attribute: nothing is known to be
+unchanged. The attributes that did not change come with the key of their earlier record.
+
+## Duplicates
+
+A record can be written more than once:
+
+- a batch that a sink failed to write comes again - Kafka may then hold a message of the failed attempt too; the
+  jsonl file may hold the lines a failed write got out;
+- after a gap, unchanged attributes are written again (above).
+
+The parquet sink writes no row twice: a retried batch replaces its file.
+
+A record's `key` is the same every time: a hash of the source, the tenant, the entity, the attribute instance and the
+change's time. A reader that needs each change once keeps one record per key.
+
+## Order
+
+A sink gets the records in the order cornus took the notifications in. One entity's changes are in the order the
+broker notified them; Kafka keeps that order per entity (the message key is the entity id).
+
+## How it is tested
+
+[`test/e2e-guarantees.sh`](testing.md) forces each case: a sink down while updates come; cornus stopped and started; a
+torn journal tail; a full journal, and the gap it leaves; the broker down and back without its subscriptions; cornus
+started before its broker. Each check was shown to fail against code without the behaviour it tests.

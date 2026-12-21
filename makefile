@@ -10,6 +10,8 @@
 #   make BUILD=debug     -g -O0 and the traces (COR_T)
 #   make install         $(PREFIX)/bin/cornus and $(PREFIX)/lib/cornus/sinks/*.so (PREFIX=/usr/local, DESTDIR for packaging)
 #   make c17             the C17 check (the arm64 nightly builds with gcc 13 and -std=c17)
+#   make test            the e2e tests (test/run.sh): coraine on the PATH
+#   make docs            the documentation site into html/ (mkdocs, as Read the Docs builds it: warnings fail)
 #   make clean
 #
 # Built on the cor-libs as coraine and corCep are: SIBLING checkouts (../corRest, ../corJson, ...) built there,
@@ -21,6 +23,7 @@
 CC          = gcc
 COR_LIBS   ?= ..
 PREFIX     ?= /usr/local
+GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DESTDIR    ?=
 BUILD      ?= release
 
@@ -30,7 +33,7 @@ else
   OPT       = -O2
 endif
 
-CFLAGS      = $(OPT) -Wall -Werror -Wundef -Wno-format-truncation -fstack-protector-strong -Isink -I$(COR_LIBS) -MMD -MP $(EXTRA_CFLAGS)
+CFLAGS      = $(OPT) -Wall -Werror -Wundef -Wno-format-truncation -fstack-protector-strong -Isink -I$(COR_LIBS) -MMD -MP -DCORNUS_PLUGIN_DIR='"$(PREFIX)/lib/cornus/sinks"' -DCORNUS_GIT_COMMIT='"$(GIT_COMMIT)"' $(EXTRA_CFLAGS)
 OBJDIR      = obj/$(BUILD)
 PICDIR      = obj/$(BUILD)-pic
 
@@ -118,9 +121,15 @@ install: all
 c17:
 	$(MAKE) BUILD=c17 EXTRA_CFLAGS="-std=c17 -D_GNU_SOURCE $(EXTRA_CFLAGS)" all
 
+test: all
+	test/run.sh
+
+docs:
+	mkdocs build --strict
+
 clean:
 	rm -rf obj sinks cornus
 
-.PHONY: all install c17 clean
+.PHONY: test docs all install c17 clean
 
 -include $(wildcard obj/*/*.d)

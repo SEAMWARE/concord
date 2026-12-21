@@ -377,7 +377,9 @@ static bool typesFallback(CorAlloc* allocP, int selectionIx, const char* tenant)
 //
 // subscriptionEnsure - create the subscription, or bring the existing one up to what this run wants
 //
-static bool subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* tenant)
+// 1: done; 0: the broker refused it (the selection, the URL: a configuration to correct); -1: the broker did not answer
+//
+static int subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* tenant)
 {
   Selection*   selP = &selectionV[selectionIx];
   BrokerAnswer answer;
@@ -390,12 +392,12 @@ static bool subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* te
     char* body = subscriptionBody(allocP, selectionIx, true);
 
     if (brokerRequest(allocP, CorVerbPost, "/subscriptions", tenant, body, &answer) == false)
-      return false;
+      return -1;
 
     if (answer.status == 201)
     {
       COR_I("subscription %s created (tenant '%s')", id, tenant);
-      return true;
+      return 1;
     }
 
     if (answer.status == 409)
@@ -405,16 +407,16 @@ static bool subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* te
 
       body = subscriptionBody(allocP, selectionIx, false);
       if (brokerRequest(allocP, CorVerbPatch, path, tenant, body, &answer) == false)
-        return false;
+        return -1;
 
       if ((answer.status == 204) || (answer.status == 200))
       {
         COR_I("subscription %s brought up to date (tenant '%s')", id, tenant);
-        return true;
+        return 1;
       }
 
       COR_E("subscription %s could not be updated: %d %s", id, answer.status, (answer.text != NULL) ? answer.text : "");
-      return false;
+      return 0;
     }
 
     //
@@ -430,10 +432,10 @@ static bool subscriptionEnsure(CorAlloc* allocP, int selectionIx, const char* te
     }
 
     COR_E("subscription %s could not be created: %d %s", id, answer.status, (answer.text != NULL) ? answer.text : "");
-    return false;
+    return 0;
   }
 
-  return false;
+  return 0;
 }
 
 
@@ -457,7 +459,7 @@ static int subscriptionCheck(CorAlloc* allocP, int selectionIx, const char* tena
 
   if (answer.status == 404)
   {
-    COR_W("subscription %s (tenant '%s') is gone - created again; the changes since the last check may be missing", id, tenant);
+    COR_W("subscription %s (tenant '%s') is not on the broker - created; the changes since the last check may be missing", id, tenant);
     return 0;
   }
 
@@ -780,24 +782,37 @@ bool subsStart(void)
     return false;
   }
 
-  bool ok = true;
+  //
+  // A broker that refuses a subscription is a configuration to correct: cornus does not start. A broker that does
+  // not answer may be starting too: cornus starts, and the checks create the subscriptions when it answers (a gap
+  // from now to then - cornus was not subscribed).
+  //
+  bool refused     = false;
+  int  unanswered  = 0;
   for (int tIx = 0; tIx < tenants; tIx++)
   {
     for (int sIx = 0; sIx < selections; sIx++)
     {
       corAllocBufferReset(&alloc, true);
-      if (subscriptionEnsure(&alloc, sIx, tenantV[tIx]) == false)
-        ok = false;
+      int rc = subscriptionEnsure(&alloc, sIx, tenantV[tIx]);
+      if (rc == 0)
+        refused = true;
+      else if (rc == -1)
+        ++unanswered;
     }
   }
 
   corAllocBufferReset(&alloc, false);
 
-  if (ok == false)
+  if (refused == true)
     return false;
 
   aliveWrite(now);
-  COR_I("%d subscription(s) on %s, notifying %s", tenants * selections, cornus.brokerUrl, notifyUri);
+  if (unanswered == 0)
+    COR_I("%d subscription(s) on %s, notifying %s", tenants * selections, cornus.brokerUrl, notifyUri);
+  else
+    COR_W("the broker (%s) does not answer: %d of %d subscription(s) are made when it does, every %d s", cornus.brokerUrl,
+          unanswered, tenants * selections, cornus.checkInterval);
 
   if (pthread_create(&checkTid, NULL, checkThread, NULL) != 0)
   {
@@ -832,6 +847,27 @@ int64_t subsGapTake(const char* tenant)
   pthread_mutex_unlock(&gapMutex);
 
   return from;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// subsGapOpen -
+//
+void subsGapOpen(const char* tenant, int64_t from)
+{
+  pthread_mutex_lock(&gapMutex);
+  for (int tIx = 0; tIx < tenants; tIx++)
+  {
+    if (strcmp(tenantV[tIx], tenant) == 0)
+    {
+      if ((gapOpenV[tIx] == 0) || (from < gapOpenV[tIx]))
+        gapOpenV[tIx] = from;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&gapMutex);
 }
 
 

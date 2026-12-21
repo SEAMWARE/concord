@@ -26,15 +26,17 @@
 //   500  the journal could not be written
 //
 // A broker that gets no 2xx may stop notifying for the endpoint's cooldown, so 5xx is for a journal that truly
-// cannot take the notification.
+// cannot take the notification. A refused notification (5xx, and 413: over the size limit) is not sent again: a
+// gap opens for its tenant (subsGapOpen), and its record goes in before the next notification taken in.
 //
-// GET /health: 200 and the journal's offsets.
+// GET /health: 200, the version and the journal's offsets.
 //
 #include <stdio.h>                       // snprintf
 #include <stdlib.h>                      // malloc, free
 #include <string.h>                      // strncmp, memcpy
 #include <pthread.h>                     // pthread_t
 #include <time.h>                        // clock_gettime
+#include <unistd.h>                      // usleep
 
 #include "corLog/corLog.h"               // COR_E, COR_W, COR_I, COR_T
 #include "corHttp/CorHttp.h"             // CorHttpServer, CorHttpConn, corHttp*
@@ -42,7 +44,9 @@
 #include "cornus.h"                      // cornus
 #include "envelope.h"                    // envelopeSize, envelopeEncode
 #include "journal.h"                     // journalAppendBatch, journalStart, journalEnd
-#include "subs.h"                        // subsGapTake
+#include "sinks.h"                       // sinksHealth
+#include "subs.h"                        // subsGapTake, subsGapOpen
+#include "version.h"                     // CORNUS_VERSION
 #include "receiver.h"                    // Own interface
 
 
@@ -66,6 +70,7 @@ static Pending*         queueV     = NULL;
 static int              queued     = 0;
 static int              queueSize  = 0;
 static bool             queueStop  = false;
+static volatile bool    refusing   = false;      // stopping: new notifications get 503 (the restart's gap covers them)
 
 
 
@@ -85,11 +90,21 @@ int64_t nowNs(void)
 
 // -----------------------------------------------------------------------------
 //
-// enqueue -
+// enqueue - false: the receiver is stopping, the entry is not taken (the caller answers 503 and frees it). A
+// connection is suspended here, under the queue's lock: never suspended without a journal thread to resume it.
 //
-static void enqueue(CorHttpConn* connP, char* entry, int entryLen)
+static bool enqueue(CorHttpConn* connP, char* entry, int entryLen)
 {
   pthread_mutex_lock(&queueMutex);
+
+  if (queueStop == true)
+  {
+    pthread_mutex_unlock(&queueMutex);
+    return false;
+  }
+
+  if (connP != NULL)
+    corHttpSuspend(connP);
 
   if (queued == queueSize)
   {
@@ -104,6 +119,8 @@ static void enqueue(CorHttpConn* connP, char* entry, int entryLen)
 
   pthread_cond_signal(&queueCond);
   pthread_mutex_unlock(&queueMutex);
+
+  return true;
 }
 
 
@@ -114,9 +131,13 @@ static void enqueue(CorHttpConn* connP, char* entry, int entryLen)
 //
 static void healthRespond(CorHttpConn* connP)
 {
-  char* body = corAlloc(&connP->alloc, 128);
-  int   len  = snprintf(body, 128, "{\"status\":\"ok\",\"journalStart\":%llu,\"journalEnd\":%llu}",
+  int   size = 512 + 256 * 8;      // 8 sinks at most (sinks.c)
+  char* body = corAlloc(&connP->alloc, size);
+  int   len  = snprintf(body, size, "{\"status\":\"ok\",\"version\":\"" CORNUS_VERSION "\",\"journalStart\":%llu,\"journalEnd\":%llu,\"sinks\":",
                         (unsigned long long) journalStart(), (unsigned long long) journalEnd());
+
+  len += sinksHealth(&body[len], size - len - 1);
+  body[len++] = '}';
 
   corHttpResponseStatus(connP, 200);
   corHttpResponseHeader(connP, "Content-Type", "application/json");
@@ -149,22 +170,30 @@ static void requestCb(CorHttpConn* connP)
     return;
   }
 
-  if (connP->bodyRefused == true)
-  {
-    COR_W("a notification over the size limit was refused (413) - it is lost to the history");
-    corHttpResponseStatus(connP, 413);
-    return;
-  }
-
   const char* tenant = corHttpHeader(connP, "NGSILD-Tenant");
   if (tenant == NULL)
     tenant = "";
+
+  if (refusing == true)
+  {
+    corHttpResponseStatus(connP, 503);
+    return;
+  }
+
+  if (connP->bodyRefused == true)
+  {
+    COR_W("a notification over the size limit was refused (413) - a gap in the history");
+    subsGapOpen(tenant, nowNs());
+    corHttpResponseStatus(connP, 413);
+    return;
+  }
 
   int   entryLen = envelopeSize(tenant, cornus.source, connP->body.len);
   char* entry    = malloc(entryLen);
 
   if (entry == NULL)
   {
+    subsGapOpen(tenant, nowNs());
     corHttpResponseStatus(connP, 500);
     return;
   }
@@ -182,11 +211,18 @@ static void requestCb(CorHttpConn* connP)
     char* gap    = malloc(gapLen);
 
     envelopeEncode(gap, now, 'G', gapFrom, tenant, cornus.source, NULL, 0);
-    enqueue(NULL, gap, gapLen);
+    if (enqueue(NULL, gap, gapLen) == false)
+    {
+      free(gap);
+      subsGapOpen(tenant, gapFrom);      // still open: the next start's gap covers it
+    }
   }
 
-  corHttpSuspend(connP);
-  enqueue(connP, entry, entryLen);
+  if (enqueue(connP, entry, entryLen) == false)
+  {
+    free(entry);
+    corHttpResponseStatus(connP, 503);
+  }
 }
 
 
@@ -242,15 +278,33 @@ static void* journalThread(void* argP)
       lenV[ix]  = batchV[ix].entryLen;
     }
 
+    if (cornus.testJournalDelayMs > 0)
+      usleep(cornus.testJournalDelayMs * 1000);
+
     int rc     = journalAppendBatch((const char**) dataV, lenV, taken, NULL);
     int status = (rc == 0) ? 200 : (rc == -2) ? 503 : 500;
 
     if (rc == -2)
-      COR_W("the journal is full: %d notification(s) refused with 503 - the sinks are behind", taken);
+      COR_W("the journal is full: %d notification(s) refused with 503 - the sinks are behind; a gap in the history", taken);
     else if (rc != 0)
-      COR_E("the journal could not be written: %d notification(s) refused with 500", taken);
+      COR_E("the journal could not be written: %d notification(s) refused with 500; a gap in the history", taken);
     else
       COR_T(10, "%d notification(s) journaled", taken);
+
+    //
+    // Refused: the broker does not send them again - a gap opens for each tenant, from the first refused. A gap
+    // entry of the batch (taken from subs when its notification came) is open again from its start.
+    //
+    if (rc != 0)
+    {
+      for (int ix = 0; ix < taken; ix++)
+      {
+        Envelope env;
+
+        if (envelopeDecode(batchV[ix].entry, batchV[ix].entryLen, &env) == 0)
+          subsGapOpen(env.tenant, (env.kind == 'G') ? env.gapFrom : env.receivedAt);
+      }
+    }
 
     for (int ix = 0; ix < taken; ix++)
     {
@@ -346,8 +400,12 @@ bool receiverStart(void)
 //
 void receiverStop(void)
 {
-  corHttpStop(&server);
-  pthread_join(serveTid, NULL);
+  //
+  // In this order: no new notification is taken; the journal thread writes the ones queued and resumes their
+  // connections; the loop, still running, sends those answers; then it stops. Stopped first, the loop would leave
+  // the answers of notifications that are in the journal unsent - the broker would count them as failed.
+  //
+  refusing = true;
 
   pthread_mutex_lock(&queueMutex);
   queueStop = true;
@@ -355,6 +413,21 @@ void receiverStop(void)
   pthread_mutex_unlock(&queueMutex);
 
   pthread_join(journalTid, NULL);
+
+  for (int waited = 0; waited < 2000; waited += 10)       // the answers resumed, sent by the loop (2 s at most)
+  {
+    pthread_mutex_lock(&server.resumeMutex);
+    bool pending = (server.resumeHead != NULL);
+    pthread_mutex_unlock(&server.resumeMutex);
+
+    if (pending == false)
+      break;
+
+    usleep(10 * 1000);
+  }
+
+  corHttpStop(&server);
+  pthread_join(serveTid, NULL);
 
   corHttpRelease(&server);
 }

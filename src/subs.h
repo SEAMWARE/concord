@@ -39,4 +39,10 @@ extern void     subsStop(void);
 //
 extern int64_t  subsGapTake(const char* tenant);
 
+//
+// subsGapOpen - a gap opens for the tenant at `from` (kept if one is open from earlier): a notification was refused
+// (503, 413, 500) - the broker does not send it again. It closes, as every gap, with the next notification taken in.
+//
+extern void     subsGapOpen(const char* tenant, int64_t from);
+
 #endif  // CORNUS_SUBS_H_

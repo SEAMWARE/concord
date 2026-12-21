@@ -1,0 +1,11 @@
+#!/bin/bash
+#
+# coraine - the broker the e2e tests run, from coraine's release image, as a command on the PATH (CI)
+#
+# The tests start it as "coraine -p <port> -db ramDB" and stop it with a signal: the docker client passes the
+# signal on (--sig-proxy, the default), and --rm removes the container.
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+exec docker run --rm --init --network host "${CORAINE_IMAGE:-quay.io/seamware/coraine:0.11.1}" "$@"

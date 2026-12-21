@@ -6,3 +6,5 @@ bin/
 /sinks/
 /cornus
 .flags
+docker/vendor/
+html/

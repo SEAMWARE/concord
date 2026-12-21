@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question about NGSI-LD or cornus
+    url: https://stackoverflow.com/questions/tagged/fiware
+    about: General questions reach people under the fiware tag on Stack Overflow. Use GitHub issues for bugs and feature requests.
+  - name: FIWARE Catalogue
+    url: https://www.fiware.org/developers/catalogue/
+    about: cornus is a candidate for FIWARE Core Context Management.

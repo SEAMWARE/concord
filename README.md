@@ -1,104 +1,112 @@
-# cornus - NGSI-LD history into data sinks
+# cornus
 
-cornus subscribes to an NGSI-LD broker (any broker, through the standard API) and turns every change it is notified
-of into flat records - one per attribute instance per change - that it delivers to sink plugins: Kafka, Parquet
-files, a JSON-lines file (PostGIS to come). "cornus" is a working name.
+[![FIWARE Core Context Management](https://fiware.github.io/catalogue/badges/chapters/core.svg)](https://www.fiware.org/developers/catalogue/)
+[![License badge](https://img.shields.io/github/license/SEAMWARE/cornus.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Container badge](https://img.shields.io/badge/quay.io-seamware%2Fcornus-grey?logo=red%20hat&labelColor=EE0000)](https://quay.io/repository/seamware/cornus)
+[![Support badge](https://img.shields.io/badge/support-github%20issues-orange.svg?logo=github)](https://github.com/SEAMWARE/cornus/issues)
+[![Stack Overflow badge](https://img.shields.io/badge/tag-fiware-orange.svg?logo=stackoverflow)](https://stackoverflow.com/questions/tagged/fiware)
+[![NGSI-LD badge](https://img.shields.io/badge/NGSI-LD-red.svg)](https://www.etsi.org/technical-groups/data/)
+<br/>
+[![CI badge](https://github.com/SEAMWARE/cornus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SEAMWARE/cornus/actions/workflows/ci.yml)
+[![Documentation badge](https://img.shields.io/readthedocs/cornus.svg)](https://cornus.readthedocs.io/en/latest/?badge=latest)
 
-A notification is answered (200) only once it is in cornus's journal, on disk. Each sink reads the journal from its
-own place and moves on only when its write is durable. From the moment the journal holds a notification, a
-duplicate is possible and a loss is not.
+**cornus keeps the history of an NGSI-LD broker.** It subscribes to any NGSI-LD broker through the standard API,
+takes every change the broker notifies, and delivers it as flat records - one per attribute instance per change - to
+data sinks: **Kafka**, **Parquet** files, **JSON lines**. Spark, Flink, Snowflake, DuckDB or a data lake read the
+history from there.
 
-- **Language:** C, on the [cor-libs](https://github.com/SEAMWARE-cor/corLibs)
+- **Nothing lost once taken.** A notification is answered only when it is on disk, in cornus's journal; each sink
+  moves on only when its write is durable. Where the history may have a hole - cornus down, a subscription lost, a
+  notification refused - a gap record says so, with its start and end.
+- **One record per change**, with a key that is the same every time: duplicates are harmless.
+- **Any broker** - cornus needs nothing beyond NGSI-LD subscriptions.
+- **Sinks are plugins** with a small C interface.
+
+Facts:
+
+- **Version:** 0.1.0, not released yet - see the [changelog](CHANGELOG.md)
+- **Language / build:** C, `make`, on the [cor-libs](https://github.com/SEAMWARE-cor)
 - **License:** [Apache License 2.0](LICENSE) - Copyright 2026 Seamware
 
-## Build
+This project is part of [FIWARE](https://www.fiware.org/). For more information check the FIWARE Catalogue entry
+for [Core Context Management](https://github.com/FIWARE/catalogue/tree/master/core).
 
-The cor-libs are sibling checkouts (`../corRest`, `../corJson`, ...), built there - as for coraine and corCep.
-The Kafka sink needs librdkafka; the parquet sink DuckDB (the release's `libduckdb.so` and `duckdb.h` under
-`DUCKDB_DIR`, default `/usr/local`), and is built only where DuckDB is.
+Questions, bugs and feature requests: [GitHub issues](https://github.com/SEAMWARE/cornus/issues). General FIWARE
+questions also reach people under the [`fiware`](https://stackoverflow.com/questions/tagged/fiware) tag on Stack
+Overflow.
 
-    make                  # cornus, sinks/jsonl.so, sinks/kafka.so, sinks/parquet.so
-    make BUILD=debug      # -g -O0 and the traces
-    make c17              # the C17 check
-    make install          # /usr/local/bin/cornus, /usr/local/lib/cornus/sinks/
+---
 
-## Run
+## Table of contents
+
+- [Quick start](#quick-start)
+- [Install](#install)
+- [Usage](#usage)
+- [API](#api)
+- [Documentation](#documentation)
+- [Testing](#testing)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Quick start
+
+A broker, cornus and a Parquet history, with Docker Compose:
+
+    docker/vendor-libs.sh                                  # the cor-libs from clones beside this one
+    docker build -f docker/Dockerfile -t cornus:local .
+    docker compose -f docker/docker-compose.yml up -d
+
+    curl localhost:1026/ngsi-ld/v1/entities -H 'Content-Type: application/json' \
+         -d '{"id":"urn:ngsi-ld:Machine:M1","type":"Machine","temperature":{"type":"Property","value":20}}'
+    docker compose -f docker/docker-compose.yml exec cornus cat /var/lib/cornus/records.jsonl
+
+The whole walk-through, with the Parquet files read back: [Quick start](doc/quick-start.md).
+
+## Install
+
+- **Docker:** `docker/Dockerfile` - every sink, user 8668, state in the volume `/var/lib/cornus`, every option an
+  environment variable ([Installation](doc/installation.md)).
+- **From source:** `make && make install`, with the cor-libs cloned beside cornus ([Building](doc/building.md)).
+
+## Usage
 
     cornus --brokerUrl http://broker:1026 --notifyUrl http://cornus-host:8668 \
-           --journalDir /var/lib/cornus --sinks kafka --pluginDir /usr/local/lib/cornus/sinks \
-           --kafkaBrokers kafka:9092
+           --journalDir /var/lib/cornus --sinks parquet,kafka \
+           --parquetDir /data/history --kafkaBrokers kafka:9092
 
-`cornus -U` lists every option, the sinks' included (each option also as `CORNUS_<OPTION>`).
+- **What is kept:** every entity (`--entityTypes "*"`, the default), a list of types, or selections with `q`,
+  `geoQ`, `watchedAttributes` ([selections](doc/selections.md)).
+- **Every option** is also `CORNUS_<OPTION>` in the environment ([options](doc/options.md)); `cornus -U` lists them.
+- **The records** and their columns: [The record](doc/records.md), [Sinks](doc/sinks.md).
+- **What "no loss" means**, gaps and duplicates: [Guarantees](doc/guarantees.md).
 
-### What is kept
+## API
 
-| option | subscription |
-|---|---|
-| `--entityTypes "*"` (default) | `entities: [{"type": "*"}]` - every entity (TS 104-175's EntitySelector; local scope implied) |
-| `--entityTypes A,B` | `entities: [{"type": "A"}, {"type": "B"}]` |
-| `--selectionFile f.json` | a JSON array of selections (`entities`, `watchedAttributes`, `q`, `geoQ`, ...), one subscription each |
+cornus is a client of the NGSI-LD API (ETSI GS CIM 009, now TS 104-175 and TS 104-176): it creates subscriptions
+on the broker and takes the broker's notifications ([Brokers](doc/brokers.md) lists what it uses). Its own HTTP
+interface is the notification endpoint, `POST /notify/<source>`, and `GET /health`
+([Operating cornus](doc/operations.md#what-to-watch)). For developers, its interface is the sink plugin's:
+[Writing a sink](doc/writing-a-sink.md).
 
-A broker that refuses `type "*"` gets its own entity types (`GET /types`) instead, followed at each check.
+## Documentation
 
-Each subscription asks for `notificationTrigger` entityCreated, entityUpdated and entityDeleted, the normalized
-format with `sysAttrs`, no throttling, an endpoint `cooldown` (`--cooldown`, 1000 ms: after a failed notification
-the broker sends none for that long - TS 104-175 5.2.6.6.1; without it, the broker's own default applies), and an `expiresAt` renewed while cornus runs. Its id is cornus's own
-(`urn:ngsi-ld:Subscription:cornus:<source>:<n>`), so a restart takes it up again. `--tenants` names the tenants
-(`-` is the default tenant beside named ones).
+[cornus.readthedocs.io](https://cornus.readthedocs.io) - the same pages as [`doc/`](doc/index.md).
 
-## The record
+## Testing
 
-One per attribute instance per change. A notification carries every attribute of the entity; an attribute whose
-`modifiedAt` did not move makes no record.
+    make test
 
-| member | |
-|---|---|
-| `key` | a hash of entity id, attribute, datasetId and the change's time - the same change has the same key |
-| `op` | `updated`, `deleted` (an attribute instance, or the entity: no `attr`), `gap` |
-| `source`, `tenant`, `entityId`, `entityType`, `attr`, `attrType`, `datasetId` | |
-| `value` / `object` | from the member the attribute type puts it in (value, object, languageMap, vocab, json, valueList, objectList) |
-| `geometry` | a GeoProperty's value, GeoJSON |
-| `unitCode`, `subAttrs` | the sub-attributes as one JSON object |
-| `observedAt`, `createdAt`, `modifiedAt`, `deletedAt`, `receivedAt` | ISO 8601, UTC, microseconds |
+runs the end-to-end tests against a throwaway coraine broker: each promise forced - a sink down, a restart, a torn
+journal, a full journal, the broker gone - and checked in the sinks ([Testing](doc/testing.md)).
 
-### Gaps
+## Contributing
 
-NGSI-LD has no notification replay: what a broker could not notify is not sent again. cornus writes a `gap` record
-(`gapFrom` to `receivedAt`) where its history may have a hole:
+[CONTRIBUTING.md](CONTRIBUTING.md) - the CLA, the code style, and the one rule that matters most: a change in
+behaviour comes with the test that failed without it. [Code of conduct](CODE_OF_CONDUCT.md),
+[security policy](SECURITY.md), [roadmap](doc/roadmap.md).
 
-- cornus was stopped: from the last subscription check before the stop to the first notification that comes through
-  after the start - not to the start itself, because a broker that saw a notification fail sends none for the
-  endpoint's cooldown;
-- a subscription was found gone (deleted, or lost in a broker restart): it is created again, and the gap runs from
-  the last check that found it to the next notification.
+## License
 
-A broker that does not answer a check makes no gap: it says nothing about its subscriptions.
+cornus is licensed under the [Apache License 2.0](LICENSE).
 
-After a gap, the next notification of an entity gives a record for every attribute (nothing is known to be unchanged).
-
-## The sinks
-
-| sink | writes | durable when |
-|---|---|---|
-| `jsonl` | one JSON record per line, `--jsonlFile` | written and fdatasync'd |
-| `kafka` | one message per record: key the entity id, value the JSON record; `--kafkaTopic`, or one topic per type (`--kafkaTopicPerType`) | every message acknowledged (idempotent producer, acks=all) |
-| `parquet` | per batch, one zstd Parquet file per day: `--parquetDir`/`date=YYYY-MM-DD/part-<first key>.parquet`; the value in typed columns, the times TIMESTAMP WITH TIME ZONE | written, fsync'd, renamed, the directory fsync'd |
-
-A batch that failed comes again. Kafka may then hold a message twice: a message of the failed attempt that Kafka
-acknowledged late (same key). A Parquet file of the failed attempt is replaced, not added to (the same first record,
-the same name). Small batches make small files: `--batchRecords` sets the most records in one.
-
-A sink is a `.so` exporting `sinkRegister`, which fills a `CornusSinkDriver` (`sink/CornusSink.h`): options,
-`init`, `write`, `close`. `write` returns 0 only when the batch is durable; anything else and the batch comes again.
-A sink links none of the cor-libs, so the same `.so` is to load in coraine too.
-
-## Tests
-
-    test/e2e-jsonl.sh <dir>          # a create, an update, deletions - the records printed
-    test/e2e-guarantees.sh <dir>     # each promise forced: a sink down, a restart, a torn journal, a full journal,
-                                     # the broker down and back empty
-    test/e2e-kafka.sh <dir>          # Kafka on localhost:9092 (docker container cornus-kafka), paused mid-run
-    test/e2e-parquet.sh <dir>        # parquet beside jsonl, parquet down mid-run; read back with the duckdb CLI
-
-Each starts a throwaway coraine (ramDB) on port 1036 - a copy of the binary named coraine-e2e, out of reach of a
-`killall coraine` - and cornus on 8668.
+© 2026 Seamware

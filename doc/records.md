@@ -1,0 +1,58 @@
+# The record
+
+cornus turns each notification into **records: one per attribute instance per change.** An attribute with several
+instances (datasetIds) gives a record per instance that changed.
+
+A notification carries every attribute of the entity, changed or not. cornus keeps, per sink, the `modifiedAt` of
+each attribute instance it has written, and makes a record only for an instance whose `modifiedAt` moved; a create
+gives a record for every attribute. After a [gap](guarantees.md#gaps) nothing is known to be unchanged: the next
+notification of an entity gives a record for every attribute, the unchanged ones with the key of their earlier
+record.
+
+## Members
+
+As the [jsonl](sinks.md#jsonl) and [kafka](sinks.md#kafka) sinks write it - a JSON object; a member that has no
+value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns.
+
+| member | |
+|---|---|
+| `key` | 16 hex digits: a hash of source, tenant, entity id, attribute, datasetId and the change's time (`modifiedAt`, or `deletedAt`). The same change has the same key - in every sink, after any retry - so a reader removes duplicates by it |
+| `op` | `updated` (an attribute instance created or given a value - a notification does not tell the two apart), `deleted` (an attribute instance, or with no `attr` the entity), `gap` |
+| `source` | `--source`: which broker |
+| `tenant` | the tenant; absent for the default tenant |
+| `entityId`, `entityType` | the entity; several types comma-separated |
+| `attr` | the attribute's short name; absent for an entity deletion and a gap |
+| `attrType` | `Property`, `Relationship`, `GeoProperty`, `LanguageProperty`, `VocabProperty`, `JsonProperty`, `ListProperty`, `ListRelationship` |
+| `datasetId` | absent for the default instance |
+| `value` | the value: a number, a string, a boolean, or JSON - an object, an array, a LanguageProperty's map, a JsonProperty's `json`, a ListProperty's `valueList`, a VocabProperty's `vocab` |
+| `object` | a Relationship's target; several targets (an array, a ListRelationship's `objectList`) as a JSON array |
+| `geometry` | a GeoProperty's value, GeoJSON (also in `value`) |
+| `unitCode` | |
+| `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized |
+| `observedAt`, `createdAt`, `modifiedAt`, `deletedAt` | the instance's times, ISO 8601 UTC with microseconds |
+| `gapFrom` | a gap's start: the hole is from `gapFrom` to `receivedAt` |
+| `receivedAt` | when cornus took the notification in |
+
+Example, an update of a temperature:
+
+```json
+{"key":"00c44a7d9ad0c38a","op":"updated","source":"broker","entityId":"urn:ngsi-ld:Machine:M1","entityType":"Machine",
+ "attr":"temperature","attrType":"Property","value":21,"unitCode":"CEL",
+ "createdAt":"2026-12-21T18:41:02.506541Z","modifiedAt":"2026-12-21T18:41:02.519916Z","receivedAt":"2026-12-21T18:41:02.520103Z"}
+```
+
+## Deletions
+
+- **An attribute instance deleted**: `op` `deleted`, with `attr`, `datasetId` and `deletedAt`. The broker notifies
+  it with the value `urn:ngsi-ld:null` (TS 104-175, clause 10); cornus writes no value.
+- **An entity deleted**: `op` `deleted`, no `attr`, `deletedAt`.
+
+## Gaps
+
+`op` `gap`, with `source`, `tenant`, `gapFrom` and `receivedAt`, and no entity: cornus may have missed changes of
+that tenant between the two times. [Gaps](guarantees.md#gaps) says when it writes one.
+
+## Names
+
+Attribute and type names are as the broker sends them in the notification: short names under the subscription's
+`jsonldContext` (`--jsonldContext`), or under the core context.

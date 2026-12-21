@@ -48,6 +48,8 @@
 #include "cornus.h"                      // cornus
 #include "journal.h"                     // JournalReader, journalRead, journalCursor*, journalTrim
 #include "flatten.h"                     // flattenEntry, ChangeCache
+#include "isoTime.h"                     // isoTimeRender
+#include "receiver.h"                    // nowNs
 #include "sinks.h"                       // Own interface
 
 
@@ -65,6 +67,8 @@ typedef struct Sink
   bool              started;
 
   uint64_t          cursor;           // confirmed: everything before it is durable in the sink
+  int               failures;         // writes failed in a row (0: the last write went through) - for /health
+  int64_t           lastWriteAt;      // ns, the last write that went through - for /health
   ChangeCache       cache;
   CorAlloc          alloc;
   char              allocBuf[64 * 1024];
@@ -269,7 +273,9 @@ static void* deliver(void* argP)
 
       changeCacheCommit(&sinkP->cache);
 
-      sinkP->cursor = end;
+      __atomic_store_n(&sinkP->cursor, end, __ATOMIC_RELAXED);
+      __atomic_store_n(&sinkP->failures, 0, __ATOMIC_RELAXED);
+      __atomic_store_n(&sinkP->lastWriteAt, nowNs(), __ATOMIC_RELAXED);
       if (journalCursorSave(sinkP->name, end) != 0)
         COR_W("sink %s: the cursor could not be saved - after a restart the records since the last saved one come again", sinkP->name);
 
@@ -282,6 +288,7 @@ static void* deliver(void* argP)
 
       changeCacheRollback(&sinkP->cache);
       reader.offset = sinkP->cursor;
+      __atomic_add_fetch(&sinkP->failures, 1, __ATOMIC_RELAXED);
 
       for (int waited = 0; (waited < backoff) && (cornus.stopping == false); waited += 100)
         usleep(100 * 1000);
@@ -333,6 +340,40 @@ bool sinksStart(void)
   }
 
   return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// sinksHealth - the sinks as a JSON array, into buf: name, cursor, how far behind the journal's end (bytes), the
+// writes failed in a row, the time of the last write that went through. Returns the length (snprintf's).
+//
+int sinksHealth(char* buf, int bufSize)
+{
+  uint64_t end = journalEnd();
+  int      len = snprintf(buf, bufSize, "[");
+
+  for (int ix = 0; (ix < sinks) && (len < bufSize); ix++)
+  {
+    Sink*    sinkP    = &sinkV[ix];
+    uint64_t cursor   = __atomic_load_n(&sinkP->cursor, __ATOMIC_RELAXED);
+    int      failures = __atomic_load_n(&sinkP->failures, __ATOMIC_RELAXED);
+    int64_t  lastAt   = __atomic_load_n(&sinkP->lastWriteAt, __ATOMIC_RELAXED);
+    char     lastIso[40];
+
+    if (lastAt != 0)
+      isoTimeRender(lastAt, lastIso, sizeof(lastIso));
+
+    len += snprintf(&buf[len], bufSize - len, "%s{\"name\":\"%s\",\"cursor\":%llu,\"behind\":%llu,\"failures\":%d,\"lastWriteAt\":%s%s%s}",
+                    (ix == 0) ? "" : ",", sinkP->name, (unsigned long long) cursor, (unsigned long long) ((end > cursor) ? end - cursor : 0),
+                    failures, (lastAt != 0) ? "\"" : "", (lastAt != 0) ? lastIso : "null", (lastAt != 0) ? "\"" : "");
+  }
+
+  if (len < bufSize)
+    len += snprintf(&buf[len], bufSize - len, "]");
+
+  return len;
 }
 
 

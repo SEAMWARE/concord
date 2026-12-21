@@ -17,10 +17,13 @@
 #      check before the stop to that notification
 #   5  a torn journal tail (bytes appended to the newest segment, as a crash in a write leaves them): cut at the
 #      start, the journal goes on
-#   6  the journal full (--journalMaxMb 1, the sink down): 503 to the broker, said in the log
+#   6  the journal full (--journalMaxMb 1, the sink down): 503 to the broker, said in the log; the sink back, the
+#      next change comes after one gap record (the broker does not send a refused notification again)
 #   7  the broker down for two subscription checks: no gap record (a broker that does not answer says nothing of its
 #      subscriptions); back, empty (ramDB): the subscription found gone, created again, and with the first change
 #      one gap record
+#   8  cornus started while the broker is down: it stays up; when the broker comes, the subscription is made, and the
+#      first change comes after a gap from cornus's start (it was not subscribed)
 #
 #   test/e2e-guarantees.sh <workDir>      (default: a new directory under /tmp)
 #
@@ -96,7 +99,7 @@ waitCount()   # waitCount <n> <seconds>: until the records file has n lines
   while [ $SECONDS -lt $end ]; do [ "$(count)" -ge "$1" ] && return; sleep 0.2; done
 }
 
-mkdir -p "$work/log1" "$work/log2" "$work/log3" "$work/log4" "$work/log5"
+mkdir -p "$work/log1" "$work/log2" "$work/log3" "$work/log4" "$work/log5" "$work/log6"
 
 mkdir -p "$work"; brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
@@ -124,12 +127,14 @@ touch "$failFile"
 temp 22; sleep 0.2; temp 23; sleep 0.2; temp 24
 sleep 2
 check "3 sink down: nothing written"    "$(count)" 5
+check "3 /health: failing, behind"     "$(curl -s http://localhost:$cornusPort/health | python3 -c 'import sys, json; k = json.load(sys.stdin)["sinks"][0]; print(k["failures"] > 0, k["behind"] > 0)')" "True True"
 \rm -f "$failFile"
 waitCount 8 40
 sleep 1
 check "3 sink back: three records"      "$(count)" 8
 check "3 sink back: all temperature"    "$(lastOps 3)" "updated:temperature updated:temperature updated:temperature"
 check "3 no duplicates"                 "$(keys)" 8
+check "3 /health: caught up"           "$(curl -s http://localhost:$cornusPort/health | python3 -c 'import sys, json; k = json.load(sys.stdin)["sinks"][0]; print(k["failures"], k["behind"], k["lastWriteAt"] is not None)')" "0 0 True"
 check "3 the failures were logged"      "$(logged "$work/log1/cornus.log" 'not written')" yes
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -171,7 +176,13 @@ for i in 1 2 3 4 5; do
 done
 sleep 1
 check "6 journal full: 503, logged"     "$(logged "$work/log4/cornus.log" 'the journal is full')" yes
+gaps=$(command grep -c '"op":"gap"' "$records")
 \rm -f "$failFile"
+sleep 8                                   # the sink back (its retry waits up to 4 s by now): the journal emptied
+n=$(count)
+v=$(untilThrough 600)
+check "6 room again: a change comes through" "$([ "$v" != none ] && echo yes || echo no)" yes
+check "6 the refused ones: one gap record" "$(( $(command grep -c '"op":"gap"' "$records") - gaps ))" 1
 
 # ---------------------------------------------------------------------------------------------------------------
 cornusStop
@@ -185,11 +196,29 @@ check "7 broker down: no gap record"    "$(count)" 0
 brokerPid=$!
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 sleep 3                                   # a check: the subscription is gone, created again
-check "7 broker back: recreated, logged" "$(logged "$work/log5/cornus.log" 'is gone')" yes
+check "7 broker back: recreated, logged" "$(logged "$work/log5/cornus.log" 'is not on the broker')" yes
 req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":30}}" > /dev/null
 waitCount 2 5
 sleep 0.5
 check "7 one gap, then the create"      "$(lastOps 9)" "gap:- updated:temperature"
+
+# ---------------------------------------------------------------------------------------------------------------
+cornusStop
+kill $brokerPid; wait $brokerPid 2>/dev/null
+\rm -rf "$work/journal" "$records"
+mkdir -p "$work/log6"
+cornusStart 6
+sleep 3
+check "8 broker down at start: cornus runs" "$(kill -0 $cornusPid 2>/dev/null && echo yes || echo no)" yes
+check "8 said in the log"                "$(logged "$work/log6/cornus.log" 'does not answer')" yes
+"$brokerBin" -p $brokerPort -db ramDB > "$work/coraine3.out" 2>&1 &
+brokerPid=$!
+for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+sleep 3                                   # a check: the subscription is made
+req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":40}}" > /dev/null
+waitCount 2 5
+sleep 0.5
+check "8 a gap, then the create"        "$(lastOps 9)" "gap:- updated:temperature"
 
 cornusStop
 kill $brokerPid; wait $brokerPid 2>/dev/null

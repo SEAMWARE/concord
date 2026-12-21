@@ -101,6 +101,23 @@ static void deliveryReport(rd_kafka_t* rk, const rd_kafka_message_t* msgP, void*
 
 // -----------------------------------------------------------------------------
 //
+// librdkafkaLog - librdkafka's own messages into cornus's log, not to stderr. Its levels are syslog's: 0-3 errors,
+// 4 warnings, 5-6 information, 7 debug.
+//
+static void librdkafkaLog(const rd_kafka_t* rk, int level, const char* fac, const char* buf)
+{
+  KafkaSink* sP = (KafkaSink*) rd_kafka_opaque(rk);
+  char       msg[1024];
+  int        severity = (level <= 3) ? 'E' : (level == 4) ? 'W' : (level <= 6) ? 'I' : 'T';
+
+  snprintf(msg, sizeof(msg), "librdkafka %s: %s", fac, buf);
+  sinkLog(sP, severity, __FUNCTION__, __LINE__, msg);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // confSet -
 //
 static bool confSet(KafkaSink* sP, rd_kafka_conf_t* confP, const char* name, const char* value)
@@ -173,6 +190,7 @@ static void* kafkaInit(const char* name, const CornusSinkHost* hostP)
 
   rd_kafka_conf_set_opaque(confP, sP);
   rd_kafka_conf_set_dr_msg_cb(confP, deliveryReport);
+  rd_kafka_conf_set_log_cb(confP, librdkafkaLog);
 
   sP->rk = rd_kafka_new(RD_KAFKA_PRODUCER, confP, errstr, sizeof(errstr));   // takes confP - on success only
   if (sP->rk == NULL)

@@ -1,0 +1,75 @@
+#!/bin/bash
+#
+# FILE            e2e-stop.sh - a stop in the middle of notifications
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Four clients post notifications to cornus (as a broker would) while it gets SIGTERM; no broker (cornus starts
+# without one, and nothing here needs it). Each journal write is held 300 ms (--testJournalDelay), so the stop always
+# finds notifications on their way into the journal.
+#
+#   1  every notification answered: 200 (in the journal) or 503 (cornus stopping) - never a connection dropped
+#      without an answer, which a broker counts as failed for a notification cornus may well have kept
+#   2  every notification answered 200 is in the history after a restart
+#
+#   test/e2e-stop.sh <workDir>
+#
+set -u
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+work=${1:-$(mktemp -d)}
+port=${CORNUS_PORT_E2E:-8668}
+failures=0
+
+\rm -rf "$work"; mkdir -p "$work/log1" "$work/log2"
+
+ok()     { echo "OK      $1"; }
+failed() { echo "FAILED  $1"; failures=$((failures + 1)); }
+check()  { if [ "$2" = "$3" ]; then ok "$1"; else failed "$1 (got '$2', expected '$3')"; fi; }
+
+start()
+{
+  "$here/cornus" --brokerUrl http://localhost:1 --port $port --journalDir "$work/journal" --sinks jsonl \
+                 --pluginDir "$here/sinks" --jsonlFile "$work/records.jsonl" --logDir "$work/$1" $2 > "$work/$1.out" 2>&1 &
+  pid=$!
+  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$port/health && break; sleep 0.1; done
+}
+
+client()     # client <n>: notifications until cornus is gone; "<entity id> <status> <curl's exit code>" per line
+{
+  local i=0 code
+  while :; do
+    i=$((i + 1))
+    id="urn:ngsi-ld:T:c$1-$i"
+    code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST http://localhost:$port/notify/broker -H 'Content-Type: application/json' \
+           -d "{\"id\":\"urn:x:n\",\"type\":\"Notification\",\"subscriptionId\":\"urn:x:s\",\"notifiedAt\":\"2026-12-21T00:00:00Z\",\"data\":[{\"id\":\"$id\",\"type\":\"T\",\"p\":{\"type\":\"Property\",\"value\":$i,\"modifiedAt\":\"2026-12-21T00:00:00.$(printf %06d $i)Z\"}}]}")
+    rc=$?
+    [ $rc = 7 ] && break          # could not connect: cornus is gone, the notification never reached it
+    echo "$id $code $rc"
+  done > "$work/client$1"
+}
+
+start log1 "--testJournalDelay 300"      # each journal write held 300 ms: the stop lands in the middle of one
+for c in 1 2 3 4; do client $c & done
+sleep 1.5
+kill -TERM $pid; wait $pid 2>/dev/null
+wait
+
+cat "$work"/client? > "$work/answers"
+
+total=$(wc -l < "$work/answers" | tr -d ' ')
+oks=$(command grep -c ' 200 0$' "$work/answers")
+other=$(command grep -v -c ' 200 0$\| 503 0$' "$work/answers")
+echo "        ($total notification(s): $oks answered 200, $(command grep -c ' 503 0$' "$work/answers") 503, $other no answer)"
+check "1 every notification answered"   "$other" 0
+
+start log2 ""
+sleep 3
+kill -TERM $pid; wait $pid 2>/dev/null
+missing=$(comm -23 <(command grep ' 200 0$' "$work/answers" | cut -d' ' -f1 | sort) \
+                   <(command grep -o '"entityId":"[^"]*"' "$work/records.jsonl" | cut -d'"' -f4 | sort -u) | wc -l | tr -d ' ')
+check "2 every 200 in the history"      "$missing" 0
+
+[ $failures = 0 ] && echo "e2e-stop: all OK" || echo "e2e-stop: $failures FAILED"
+exit $failures

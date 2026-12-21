@@ -1,0 +1,38 @@
+# Testing
+
+cornus's tests run the real thing: a broker, cornus, the sinks, and checks on what ends up in them. Each starts a
+throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, from a copy of the binary named
+`coraine-e2e` (so that a `killall coraine` on the machine does not take it), on port 1036, and cornus on 8668.
+
+    make test                         # all of them (test/run.sh)
+    test/e2e-guarantees.sh <dir>      # one, its files in <dir>
+
+| test | what it forces and checks |
+|---|---|
+| `e2e-guarantees.sh` | **1** a create: a record per attribute. **2** an update: only the changed attribute. **3** the sink down while updates come: nothing written; back, exactly the records missed, none twice; `/health` shows the failures and the backlog, then neither. **4** cornus stopped, a change made, started: nothing written again, a gap, then every attribute. **5** a torn journal tail: cut, and the journal goes on. **6** the journal full: 503, and one gap when there is room again. **7** the broker down: no gap; back without the subscription: made again, one gap. **8** cornus started before the broker: it runs, subscribes when the broker comes, one gap |
+| `e2e-keys.sh` | two cornus instances (two sources) on one broker: the same changes, no key in common |
+| `e2e-stop.sh` | SIGTERM while four clients post notifications, each journal write held 300 ms: every notification answered (200 or 503), every 200 in the history after a restart |
+| `e2e-parquet.sh` | the parquet sink beside jsonl: the same keys; each value in its typed column; several Relationship targets; the day partition; parquet down while jsonl goes on, then the same rows, none twice; timestamps with time zone, the same instants as jsonl's |
+| `e2e-kafka.sh` | the kafka sink: messages keyed by entity; Kafka paused past `--kafkaFlushTimeout` while updates come - none lost, a message twice counted (at least once) |
+| `e2e-jsonl.sh` | a create, an update, deletions - the records printed, to look at |
+
+The parquet test runs where the parquet sink is built; the kafka test needs a Kafka on `localhost:9092`:
+
+    docker run -d --name cornus-kafka -p 9092:9092 apache/kafka:latest
+
+Hidden options make the failures happen on demand: `--jsonlFailWhile <file>` and `--parquetFailWhile <file>` (the
+sink fails while the file exists), `--testJournalDelay <ms>` (each journal write held).
+
+## A test is proven when
+
+- it **failed** against the code without the behaviour it tests (the change reverted, rebuilt, run);
+- it **passed twice in a row** (state left behind fakes a pass);
+- its output has been read against what each step claims.
+
+Every check of the table was shown to fail that way. A pull request that changes behaviour comes with its test, and
+says how it was seen to fail ([CONTRIBUTING](https://github.com/SEAMWARE/cornus/blob/main/CONTRIBUTING.md)).
+
+## CI
+
+Every pull request builds cornus (release and C17) and the image, and runs the tests against coraine's release image;
+`main` is protected by it.

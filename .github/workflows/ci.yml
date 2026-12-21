@@ -1,0 +1,116 @@
+#
+# CI - every pull request and every push to main: the build (release, C17), the docs, the checks of the generated
+# and the hand-kept files, the image, and the e2e tests against coraine's release image
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DUCKDB_VERSION: "2.0.1"
+  CORAINE_IMAGE: quay.io/seamware/coraine:0.11.1
+  COR_LIBS_LIST: corBase corLog corAlloc corArgs corTree corJson corHttp corRest
+
+jobs:
+  build-and-test:
+    name: build and e2e tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cornus
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev
+
+      - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
+        run: |
+          curl -fsSL -o /tmp/lib.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-shared-libs-linux-amd64.tar.gz"
+          curl -fsSL -o /tmp/cli.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"
+          mkdir -p /tmp/duckdb && tar -xzf /tmp/lib.tgz -C /tmp/duckdb && tar -xzf /tmp/cli.tgz -C /tmp/duckdb
+          sudo cp /tmp/duckdb/duckdb.h /usr/local/include/
+          sudo cp /tmp/duckdb/libduckdb.so /usr/local/lib/
+          sudo cp /tmp/duckdb/duckdb /usr/local/bin/
+          sudo ldconfig
+
+      - name: The cor-libs (main), beside cornus
+        run: |
+          for lib in $COR_LIBS_LIST; do
+            git clone --depth 1 "https://github.com/SEAMWARE-cor/$lib.git"
+            echo "$lib $(git -C $lib rev-parse --short HEAD)"
+            make -C $lib -j"$(nproc)" all
+          done
+
+      - name: Build
+        run: make -C cornus -j"$(nproc)"
+
+      - name: Build as C17
+        run: make -C cornus c17
+
+      - name: The option tables of doc/options.md are the source's
+        run: cornus/tools/optionsTable.py --check
+
+      - name: changelog.d entries well-formed
+        run: cd cornus && tools/changelog.sh --check
+
+      - name: Docs (mkdocs, warnings fail, as on Read the Docs)
+        run: |
+          pip install -r cornus/doc/requirements.txt
+          cd cornus && mkdocs build --strict
+
+      - name: Kafka, for the kafka test
+        run: |
+          docker run -d --name cornus-kafka -p 9092:9092 apache/kafka:latest
+          for i in $(seq 1 60); do
+            docker exec cornus-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break
+            sleep 1
+          done
+
+      - name: e2e tests (coraine from its release image)
+        run: |
+          docker pull -q "$CORAINE_IMAGE"
+          PATH="$PWD/cornus/.github/scripts:$PATH" cornus/test/run.sh "$RUNNER_TEMP/e2e"
+
+      - name: The tests' files, on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e
+          path: ${{ runner.temp }}/e2e
+          retention-days: 7
+
+  image:
+    name: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cornus
+
+      - name: The cor-libs (main), staged as docker/vendor-libs.sh stages them
+        run: |
+          for lib in $COR_LIBS_LIST; do git clone --depth 1 "https://github.com/SEAMWARE-cor/$lib.git"; done
+          BASE=$PWD cornus/docker/vendor-libs.sh
+
+      - name: docker build
+        run: |
+          cd cornus
+          docker build -f docker/Dockerfile --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) -t cornus:ci .
+          docker run --rm cornus:ci --version

@@ -410,11 +410,23 @@ static int emit(Flatten* fP, CornusRecord* recP)
 
 // -----------------------------------------------------------------------------
 //
+// keyBase - where every record key of the entry starts: the source and the tenant. Two tenants, or two brokers,
+// may hold the same entity with the same times (data copied with its system times): their records are different.
+//
+static uint64_t keyBase(Flatten* fP)
+{
+  return fnv1a(fnv1a(0xcbf29ce484222325ULL, fP->envP->source), fP->envP->tenant);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // valueSet - the record's value from the attribute's value member
 //
 static void valueSet(Flatten* fP, CornusRecord* recP, CorNode* valueP)
 {
-  bool isObject = (strcmp(valueP->name, "object") == 0);
+  bool isObject = (strcmp(valueP->name, "object") == 0) || (strcmp(valueP->name, "objectList") == 0);   // targets
 
   switch (valueP->type)
   {
@@ -440,7 +452,7 @@ static void valueSet(Flatten* fP, CornusRecord* recP, CorNode* valueP)
 
   case CorObject:
   case CorArray:
-    recP->valueKind = CornusValueJson;
+    recP->valueKind = isObject ? CornusValueObject : CornusValueJson;     // several targets: valueJson, valueText NULL
     recP->valueJson = render(fP->allocP, valueP);
     break;
 
@@ -473,7 +485,7 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
     rec.attrType = "Property";
     rec.op       = CornusOpUpdated;
     valueSet(fP, &rec, instP);
-    rec.key      = fnv1aInt(fnv1a(fnv1a(fnv1a(0xcbf29ce484222325ULL, entityId), attrName), NULL), rec.receivedAt);
+    rec.key      = fnv1aInt(fnv1a(fnv1a(fnv1a(keyBase(fP), entityId), attrName), NULL), rec.receivedAt);
     return emit(fP, &rec);
   }
 
@@ -495,7 +507,7 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
   if ((rec.deletedAt != 0) || isNullUri(valueP))
   {
     rec.op  = CornusOpDeleted;
-    rec.key = fnv1aInt(fnv1a(fnv1a(fnv1a(0xcbf29ce484222325ULL, entityId), attrName), rec.datasetId), (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);
+    rec.key = fnv1aInt(fnv1a(fnv1a(fnv1a(keyBase(fP), entityId), attrName), rec.datasetId), (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);
 
     changed(fP->cacheP, instKey, (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);   // a value given after the deletion is new
     return emit(fP, &rec);
@@ -538,7 +550,7 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
     rec.subAttrs = render(fP->allocP, subAttrsP);
 
   int64_t ts = (rec.modifiedAt != 0) ? rec.modifiedAt : (rec.observedAt != 0) ? rec.observedAt : rec.receivedAt;
-  rec.key = fnv1aInt(fnv1a(fnv1a(fnv1a(0xcbf29ce484222325ULL, entityId), attrName), rec.datasetId), ts);
+  rec.key = fnv1aInt(fnv1a(fnv1a(fnv1a(keyBase(fP), entityId), attrName), rec.datasetId), ts);
 
   return emit(fP, &rec);
 }
@@ -612,7 +624,7 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
     rec.deletedAt  = deletedAt;
     rec.createdAt  = isoTimeParse(stringMember(entityP, "createdAt"));
     rec.modifiedAt = isoTimeParse(stringMember(entityP, "modifiedAt"));
-    rec.key        = fnv1aInt(fnv1a(fnv1a(0xcbf29ce484222325ULL, entityId), NULL), deletedAt);
+    rec.key        = fnv1aInt(fnv1a(fnv1a(keyBase(fP), entityId), NULL), deletedAt);
 
     return emit(fP, &rec);
   }
