@@ -3,6 +3,9 @@
 [![FIWARE Core Context Management](https://fiware.github.io/catalogue/badges/chapters/core.svg)](https://www.fiware.org/developers/catalogue/)
 [![License badge](https://img.shields.io/github/license/SEAMWARE/cornus.svg)](https://opensource.org/licenses/Apache-2.0)
 
+> "cornus" is a working name: the project's name is not decided yet, and the repository, the program, its
+> `CORNUS_*` variables and the sink interface's names will change with it.
+
 **cornus keeps the history of an NGSI-LD broker.** It subscribes to the broker through the standard NGSI-LD API,
 takes every change the broker notifies, and delivers it as flat records - one per attribute instance per change -
 to data sinks: Kafka, Parquet files, JSON lines. Spark, Flink, Snowflake, DuckDB, a GIS or a data lake read the
