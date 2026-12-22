@@ -1,8 +1,8 @@
-#ifndef CORNUS_FLATTEN_H_
-#define CORNUS_FLATTEN_H_
+#ifndef CONCORD_FLATTEN_H_
+#define CONCORD_FLATTEN_H_
 
 //
-// FILE            flatten.h - a journal entry (a notification) to CornusRecords
+// FILE            flatten.h - a journal entry (a notification) to ConcordRecords
 //
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
@@ -23,7 +23,7 @@
 
 #include "corAlloc/CorAlloc.h"           // CorAlloc
 
-#include "CornusSink.h"                  // CornusRecord
+#include "ConcordSink.h"                  // ConcordRecord
 
 
 
@@ -67,8 +67,8 @@ extern void      changeCacheRelease(ChangeCache* cacheP);
 // The entry is copied into allocP and parsed there; the records' strings point into allocP and stay valid until
 // it is reset. Returns the number of records, -1 for an entry that is not a notification (logged, skipped).
 //
-typedef int (*FlattenRecordCb)(const CornusRecord* recordP, void* ctx);
+typedef int (*FlattenRecordCb)(const ConcordRecord* recordP, void* ctx);
 
 extern int       flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* allocP, FlattenRecordCb recordCb, void* ctx);
 
-#endif  // CORNUS_FLATTEN_H_
+#endif  // CONCORD_FLATTEN_H_

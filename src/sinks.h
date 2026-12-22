@@ -1,5 +1,5 @@
-#ifndef CORNUS_SINKS_H_
-#define CORNUS_SINKS_H_
+#ifndef CONCORD_SINKS_H_
+#define CONCORD_SINKS_H_
 
 //
 // FILE            sinks.h - the sink plugins: loaded, fed from the journal
@@ -43,4 +43,4 @@ extern void  sinksStop(void);
 //
 extern int   sinksHealth(char* buf, int bufSize);
 
-#endif  // CORNUS_SINKS_H_
+#endif  // CONCORD_SINKS_H_

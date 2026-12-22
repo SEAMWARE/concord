@@ -1,11 +1,11 @@
 # The record
 
-cornus turns each notification into **records: one per attribute instance that changed.** An attribute that did not
+concord turns each notification into **records: one per attribute instance that changed.** An attribute that did not
 change writes nothing: a sensor whose temperature changes every second, beside a location, a name and a firmware
 version that do not, gives one record a second - the temperature's. An attribute with several instances (datasetIds)
 gives a record per instance that changed.
 
-A notification carries every attribute of the entity, changed or not. cornus keeps, per sink, the `modifiedAt` of
+A notification carries every attribute of the entity, changed or not. concord keeps, per sink, the `modifiedAt` of
 each attribute instance it has written, and makes a record only for an instance whose `modifiedAt` moved; a create
 gives a record for every attribute. After a [gap](guarantees.md#gaps) nothing is known to be unchanged: the next
 notification of an entity gives a record for every attribute, the unchanged ones with the key of their earlier
@@ -34,7 +34,7 @@ value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns
 | `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized; NGSIv2: its metadata, without the builtin ones |
 | `observedAt`, `createdAt`, `modifiedAt`, `deletedAt` | the instance's times, ISO 8601 UTC with microseconds |
 | `gapFrom` | a gap's start: the hole is from `gapFrom` to `receivedAt` |
-| `receivedAt` | when cornus took the notification in |
+| `receivedAt` | when concord took the notification in |
 
 Example, an update of a temperature:
 
@@ -47,7 +47,7 @@ Example, an update of a temperature:
 ## Deletions
 
 - **An attribute instance deleted**: `op` `deleted`, with `attr`, `datasetId` and `deletedAt`. The broker notifies
-  it with the value `urn:ngsi-ld:null` (TS 104-175, clause 10); cornus writes no value.
+  it with the value `urn:ngsi-ld:null` (TS 104-175, clause 10); concord writes no value.
 - **An entity deleted**: `op` `deleted`, no `attr`, `deletedAt`.
 
 ## NGSIv2
@@ -64,7 +64,7 @@ one; a deletion without one - neither coraine 0.11.1 nor Orion 4.5.0 give it - i
 
 ## Gaps
 
-`op` `gap`, with `source`, `tenant`, `gapFrom` and `receivedAt`, and no entity: cornus may have missed changes of
+`op` `gap`, with `source`, `tenant`, `gapFrom` and `receivedAt`, and no entity: concord may have missed changes of
 that tenant between the two times. [Gaps](guarantees.md#gaps) says when it writes one.
 
 ## Names

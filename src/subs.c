@@ -24,13 +24,13 @@
 //   --selectionFile f.json     an array of objects, each the selecting part of a subscription (entities,
 //                              watchedAttributes, q, geoQ, scopeQ, ...) - one subscription each
 //
-// cornus adds what makes the history right: notificationTrigger entityCreated, entityUpdated (= attributeCreated,
+// concord adds what makes the history right: notificationTrigger entityCreated, entityUpdated (= attributeCreated,
 // attributeUpdated, attributeDeleted) and entityDeleted; notification.format normalized, sysAttrs true (the
 // modifiedAt that tells a changed attribute from an unchanged one); endpoint.cooldown --cooldown (after a failed
 // notification the broker sends none for that long - TS 104-175 5.2.6.6.1 - set, as a broker's own default
 // may be long); no throttling, no timeInterval; expiresAt, renewed.
 //
-// Subscription ids are cornus's own - urn:ngsi-ld:Subscription:cornus:<source>:<n> - so a restart finds its
+// Subscription ids are concord's own - urn:ngsi-ld:Subscription:concord:<source>:<n> - so a restart finds its
 // subscriptions again: POST, and on 409 (it exists) PATCH it to what this run wants.
 //
 // A broker that refuses type "*" (400) gets the types it has (GET /types) instead, and the list is followed:
@@ -43,7 +43,7 @@
 // status failed: logged.
 //
 // The file "alive" in the journal directory holds the time of the last check. At start, an earlier one means
-// cornus was not taking notifications since then: a gap opens for each tenant. It closes when the first notification
+// concord was not taking notifications since then: a gap opens for each tenant. It closes when the first notification
 // of the tenant comes through - not at the start: a broker that saw a notification fail may drop the next ones for
 // the endpoint's cooldown - and the gap record goes into the journal just before that notification.
 // While a gap is open, "alive" keeps its start, so a second restart does not shorten it.
@@ -73,7 +73,7 @@
 #include "corRest/CorRestKeyValue.h"     // CorRestKeyValue
 #include "corRest/corRestClient.h"       // corRestClientMulti*
 
-#include "cornus.h"                      // cornus
+#include "concord.h"                      // concord
 #include "isoTime.h"                     // isoTimeRender, isoTimeParse
 #include "receiver.h"                    // receiverGap, nowNs
 #include "subs.h"                        // Own interface
@@ -142,9 +142,9 @@ static bool brokerRequest(CorAlloc* allocP, bool v2, CorRestVerb verb, const cha
   answerP->text     = NULL;
   answerP->location = NULL;
 
-  int   urlLen = strlen(cornus.brokerUrl) + strlen(path) + 32;
+  int   urlLen = strlen(concord.brokerUrl) + strlen(path) + 32;
   char* url    = corAlloc(allocP, urlLen);
-  snprintf(url, urlLen, "%s%s%s", cornus.brokerUrl, (v2 == true) ? "/v2" : "/ngsi-ld/v1", path);
+  snprintf(url, urlLen, "%s%s%s", concord.brokerUrl, (v2 == true) ? "/v2" : "/ngsi-ld/v1", path);
 
   headers[headerCount].key   = (char*) "Accept";
   headers[headerCount].value = (char*) "application/json";
@@ -179,11 +179,11 @@ static bool brokerRequest(CorAlloc* allocP, bool v2, CorRestVerb verb, const cha
   //
   // The types and attributes of the selections are short names under --jsonldContext: the broker expands them with it
   //
-  if ((v2 == false) && (cornus.jsonldContext != NULL) && (cornus.jsonldContext[0] != 0))
+  if ((v2 == false) && (concord.jsonldContext != NULL) && (concord.jsonldContext[0] != 0))
   {
-    int linkLen = strlen(cornus.jsonldContext) + 100;
+    int linkLen = strlen(concord.jsonldContext) + 100;
     link        = corAlloc(allocP, linkLen);
-    snprintf(link, linkLen, "<%s>; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\"", cornus.jsonldContext);
+    snprintf(link, linkLen, "<%s>; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\"", concord.jsonldContext);
 
     headers[headerCount].key   = (char*) "Link";
     headers[headerCount].value = link;
@@ -284,14 +284,14 @@ static CorNode* parse(CorAlloc* allocP, const char* text)
 //
 static void subscriptionId(int selectionIx, char* buf, int bufLen)
 {
-  snprintf(buf, bufLen, "urn:ngsi-ld:Subscription:cornus:%s:%d", cornus.source, selectionIx);
+  snprintf(buf, bufLen, "urn:ngsi-ld:Subscription:concord:%s:%d", concord.source, selectionIx);
 }
 
 
 
 // -----------------------------------------------------------------------------
 //
-// subscriptionBody - the whole subscription: the selection's members and cornus's own
+// subscriptionBody - the whole subscription: the selection's members and concord's own
 //
 static char* subscriptionBody(CorAlloc* allocP, int selectionIx, bool withId)
 {
@@ -329,15 +329,15 @@ static char* subscriptionBody(CorAlloc* allocP, int selectionIx, bool withId)
   corTreeChildAdd(notificationP, corTreeBoolean(allocP, "sysAttrs", true));
   corTreeChildAdd(endpointP, corTreeString(allocP, "uri", notifyUri));
   corTreeChildAdd(endpointP, corTreeString(allocP, "accept", "application/json"));
-  corTreeChildAdd(endpointP, corTreeInteger(allocP, "cooldown", cornus.cooldownMs));
+  corTreeChildAdd(endpointP, corTreeInteger(allocP, "cooldown", concord.cooldownMs));
   corTreeChildAdd(notificationP, endpointP);
   corTreeChildAdd(subP, notificationP);
 
-  isoTimeRender(nowNs() + (int64_t) cornus.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
+  isoTimeRender(nowNs() + (int64_t) concord.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
   corTreeChildAdd(subP, corTreeString(allocP, "expiresAt", expiresAt));
 
-  if ((cornus.jsonldContext != NULL) && (cornus.jsonldContext[0] != 0))
-    corTreeChildAdd(subP, corTreeString(allocP, "jsonldContext", cornus.jsonldContext));
+  if ((concord.jsonldContext != NULL) && (concord.jsonldContext[0] != 0))
+    corTreeChildAdd(subP, corTreeString(allocP, "jsonldContext", concord.jsonldContext));
 
   return render(allocP, subP);
 }
@@ -383,7 +383,7 @@ static bool typesFallback(CorAlloc* allocP, int selectionIx, const char* tenant)
     // subscription in place until the first type appears.
     //
     CorNode* selectorP = corTreeObject(allocP, NULL);
-    corTreeChildAdd(selectorP, corTreeString(allocP, "type", "urn:cornus:no-type-yet"));
+    corTreeChildAdd(selectorP, corTreeString(allocP, "type", "urn:concord:no-type-yet"));
     corTreeChildAdd(entitiesP, selectorP);
   }
 
@@ -479,7 +479,7 @@ static int subscriptionEnsureLd(CorAlloc* allocP, int selectionIx, const char* t
 // failureCheck - a notification the broker could not deliver is a gap: it is not sent again
 //
 // The broker says so in the subscription's notification.lastFailure (NGSI-LD and NGSIv2 alike). A value that differs
-// from the last check's - or, at the first check, one from after cornus started - is a failure since the last check:
+// from the last check's - or, at the first check, one from after concord started - is a failure since the last check:
 // the gap opens at that check. Failures before the start are covered by the start's own gap.
 //
 static void failureCheck(CorNode* notificationP, int tenantIx, int selectionIx, int role, const char* id)
@@ -563,12 +563,12 @@ static int subscriptionCheckLd(CorAlloc* allocP, int selectionIx, int tenantIx)
   CorNode* expiresP = corTreeLookup(answer.body, "expiresAt");
   int64_t  expires  = ((expiresP != NULL) && (expiresP->type == CorString)) ? isoTimeParse(expiresP->value.s) : 0;
 
-  if ((expires != 0) && (expires - nowNs() < (int64_t) cornus.checkInterval * 3 * 1000000000LL))
+  if ((expires != 0) && (expires - nowNs() < (int64_t) concord.checkInterval * 3 * 1000000000LL))
   {
     char expiresAt[64];
     char body[128];
 
-    isoTimeRender(nowNs() + (int64_t) cornus.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
+    isoTimeRender(nowNs() + (int64_t) concord.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
     snprintf(body, sizeof(body), "{\"expiresAt\":\"%s\"}", expiresAt);
 
     if ((brokerRequest(allocP, false, CorVerbPatch, path, tenant, body, &answer) == false) || ((answer.status != 204) && (answer.status != 200)))
@@ -587,14 +587,14 @@ static int subscriptionCheckLd(CorAlloc* allocP, int selectionIx, int tenantIx)
 // NGSIv2 - two subscriptions per selection: the changes (entityCreate, entityChange: every attribute, with the
 // builtin metadata that time them and actionType "delete" for an attribute deleted), and the deletions (entityDelete,
 // with the builtin attribute alterationType: a broker notifies an entity deleted only to a subscription that names
-// it). The broker gives the ids; cornus finds its subscriptions again by their description,
-// cornus:<source>:<n>:changes and cornus:<source>:<n>:deletions.
+// it). The broker gives the ids; concord finds its subscriptions again by their description,
+// concord:<source>:<n>:changes and concord:<source>:<n>:deletions.
 //
 static const char* v2RoleV[2] = { "changes", "deletions" };
 
 static void v2Description(int selectionIx, int role, char* buf, int bufLen)
 {
-  snprintf(buf, bufLen, "cornus:%s:%d:%s", cornus.source, selectionIx, v2RoleV[role]);
+  snprintf(buf, bufLen, "concord:%s:%d:%s", concord.source, selectionIx, v2RoleV[role]);
 }
 
 
@@ -616,7 +616,7 @@ static char* v2Body(CorAlloc* allocP, int selectionIx, int role)
   corTreeChildAdd(subP, corTreeString(allocP, "description", description));
 
   //
-  // The selection's entities and condition (attrs, expression, ...) - cornus sets the alteration types
+  // The selection's entities and condition (attrs, expression, ...) - concord sets the alteration types
   //
   for (CorNode* nodeP = selTree->value.head; nodeP != NULL; )
   {
@@ -680,7 +680,7 @@ static char* v2Body(CorAlloc* allocP, int selectionIx, int role)
   }
   corTreeChildAdd(subP, notificationP);
 
-  isoTimeRender(nowNs() + (int64_t) cornus.subscriptionTtl * 1000000000LL, expires, sizeof(expires));
+  isoTimeRender(nowNs() + (int64_t) concord.subscriptionTtl * 1000000000LL, expires, sizeof(expires));
   corTreeChildAdd(subP, corTreeString(allocP, "expires", expires));
   corTreeChildAdd(subP, corTreeString(allocP, "status", "active"));
 
@@ -886,12 +886,12 @@ static int v2Check(CorAlloc* allocP, int selectionIx, int tenantIx, int role)
   CorNode* expiresP = corTreeLookup(answer.body, "expires");
   int64_t  expires  = ((expiresP != NULL) && (expiresP->type == CorString)) ? isoTimeParse(expiresP->value.s) : 0;
 
-  if ((expires != 0) && (expires - nowNs() < (int64_t) cornus.checkInterval * 3 * 1000000000LL))
+  if ((expires != 0) && (expires - nowNs() < (int64_t) concord.checkInterval * 3 * 1000000000LL))
   {
     char expiresAt[64];
     char body[128];
 
-    isoTimeRender(nowNs() + (int64_t) cornus.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
+    isoTimeRender(nowNs() + (int64_t) concord.subscriptionTtl * 1000000000LL, expiresAt, sizeof(expiresAt));
     snprintf(body, sizeof(body), "{\"expires\":\"%s\"}", expiresAt);
 
     if ((brokerRequest(allocP, true, CorVerbPatch, path, tenant, body, &answer) == false) || ((answer.status != 204) && (answer.status != 200)))
@@ -971,8 +971,8 @@ static void aliveWrite(int64_t ns)
   char path[1100];
   char tmpPath[1100];
 
-  snprintf(path,    sizeof(path),    "%s/alive",     cornus.journalDir);
-  snprintf(tmpPath, sizeof(tmpPath), "%s/alive.tmp", cornus.journalDir);
+  snprintf(path,    sizeof(path),    "%s/alive",     concord.journalDir);
+  snprintf(tmpPath, sizeof(tmpPath), "%s/alive.tmp", concord.journalDir);
 
   FILE* fP = fopen(tmpPath, "w");
   if (fP == NULL)
@@ -986,7 +986,7 @@ static void aliveWrite(int64_t ns)
 static int64_t aliveRead(void)
 {
   char path[1100];
-  snprintf(path, sizeof(path), "%s/alive", cornus.journalDir);
+  snprintf(path, sizeof(path), "%s/alive", concord.journalDir);
 
   FILE* fP = fopen(path, "r");
   if (fP == NULL)
@@ -1015,12 +1015,12 @@ static void* checkThread(void* argP)
 
   corAllocBufferInit(&alloc, allocBuf, sizeof(allocBuf), 64 * 1024, NULL, "subs");
 
-  while (cornus.stopping == false)
+  while (concord.stopping == false)
   {
-    for (int waited = 0; (waited < cornus.checkInterval * 10) && (cornus.stopping == false); waited++)
+    for (int waited = 0; (waited < concord.checkInterval * 10) && (concord.stopping == false); waited++)
       usleep(100 * 1000);
 
-    if (cornus.stopping == true)
+    if (concord.stopping == true)
       break;
 
     int64_t now = nowNs();
@@ -1102,12 +1102,12 @@ static char* fileRead(const char* path)
 //
 static bool selectionsSet(CorAlloc* allocP)
 {
-  if ((cornus.selectionFile != NULL) && (cornus.selectionFile[0] != 0))
+  if ((concord.selectionFile != NULL) && (concord.selectionFile[0] != 0))
   {
-    char* text = fileRead(cornus.selectionFile);
+    char* text = fileRead(concord.selectionFile);
     if (text == NULL)
     {
-      COR_E("the selection file %s could not be read", cornus.selectionFile);
+      COR_E("the selection file %s could not be read", concord.selectionFile);
       return false;
     }
 
@@ -1116,7 +1116,7 @@ static bool selectionsSet(CorAlloc* allocP)
 
     if ((rootP == NULL) || (rootP->type != CorArray) || (rootP->value.head == NULL))
     {
-      COR_E("the selection file %s is not a JSON array of selections", cornus.selectionFile);
+      COR_E("the selection file %s is not a JSON array of selections", concord.selectionFile);
       return false;
     }
 
@@ -1124,14 +1124,14 @@ static bool selectionsSet(CorAlloc* allocP)
     {
       if ((selP->type != CorObject) || (selections == SELECTIONS_MAX))
       {
-        COR_E("the selection file %s: each selection is an object, %d at most", cornus.selectionFile, SELECTIONS_MAX);
+        COR_E("the selection file %s: each selection is an object, %d at most", concord.selectionFile, SELECTIONS_MAX);
         return false;
       }
 
       //
       // "ngsi": "ld" or "v2" - the selection's API (default --ngsi); not a member of the subscription
       //
-      const char* ngsi  = cornus.ngsi;
+      const char* ngsi  = concord.ngsi;
       CorNode*    ngsiP = corTreeLookup(selP, "ngsi");
       if (ngsiP != NULL)
       {
@@ -1142,7 +1142,7 @@ static bool selectionsSet(CorAlloc* allocP)
 
       if ((strcmp(ngsi, "ld") != 0) && (strcmp(ngsi, "v2") != 0))
       {
-        COR_E("the selection file %s: \"ngsi\" is \"ld\" or \"v2\", not '%s'", cornus.selectionFile, ngsi);
+        COR_E("the selection file %s: \"ngsi\" is \"ld\" or \"v2\", not '%s'", concord.selectionFile, ngsi);
         return false;
       }
 
@@ -1154,19 +1154,19 @@ static bool selectionsSet(CorAlloc* allocP)
     return true;
   }
 
-  if ((strcmp(cornus.ngsi, "ld") != 0) && (strcmp(cornus.ngsi, "v2") != 0))
+  if ((strcmp(concord.ngsi, "ld") != 0) && (strcmp(concord.ngsi, "v2") != 0))
   {
-    COR_E("--ngsi is ld or v2, not '%s'", cornus.ngsi);
+    COR_E("--ngsi is ld or v2, not '%s'", concord.ngsi);
     return false;
   }
 
   //
   // NGSI-LD: {"type": T}, "*" every entity. NGSIv2: {"idPattern": ".*", "type": T}, no type for every entity.
   //
-  bool     v2        = (strcmp(cornus.ngsi, "v2") == 0);
+  bool     v2        = (strcmp(concord.ngsi, "v2") == 0);
   CorNode* selTree   = corTreeObject(allocP, NULL);
   CorNode* entitiesP = corTreeArray(allocP, "entities");
-  char*    types     = strdup(((cornus.entityTypes != NULL) && (cornus.entityTypes[0] != 0)) ? cornus.entityTypes : "*");
+  char*    types     = strdup(((concord.entityTypes != NULL) && (concord.entityTypes[0] != 0)) ? concord.entityTypes : "*");
   char*    save      = NULL;
 
   for (char* type = strtok_r(types, ",", &save); type != NULL; type = strtok_r(NULL, ",", &save))
@@ -1208,14 +1208,14 @@ bool subsStart(void)
   //
   // Where the broker sends the notifications
   //
-  if ((cornus.notifyUrl != NULL) && (cornus.notifyUrl[0] != 0))
-    snprintf(notifyUri, sizeof(notifyUri), "%s/notify/%s", cornus.notifyUrl, cornus.source);
+  if ((concord.notifyUrl != NULL) && (concord.notifyUrl[0] != 0))
+    snprintf(notifyUri, sizeof(notifyUri), "%s/notify/%s", concord.notifyUrl, concord.source);
   else
   {
     char host[256];
     if (gethostname(host, sizeof(host)) != 0)
       snprintf(host, sizeof(host), "localhost");
-    snprintf(notifyUri, sizeof(notifyUri), "http://%s:%d/notify/%s", host, cornus.port, cornus.source);
+    snprintf(notifyUri, sizeof(notifyUri), "http://%s:%d/notify/%s", host, concord.port, concord.source);
   }
   snprintf(notifyUriV2, sizeof(notifyUriV2), "%s/v2", notifyUri);
 
@@ -1223,7 +1223,7 @@ bool subsStart(void)
   // The tenants, and their open gaps. Under gapMutex: a subscription of an earlier run may notify the receiver
   // (subsGapTake) already. Down since the last check of an earlier run: a gap opens.
   //
-  char*   list    = strdup((cornus.tenants != NULL) ? cornus.tenants : "");
+  char*   list    = strdup((concord.tenants != NULL) ? concord.tenants : "");
   char*   save    = NULL;
   int64_t alive   = aliveRead();
   int64_t now     = nowNs();
@@ -1255,9 +1255,9 @@ bool subsStart(void)
   }
 
   //
-  // A broker that refuses a subscription is a configuration to correct: cornus does not start. A broker that does
-  // not answer may be starting too: cornus starts, and the checks create the subscriptions when it answers (a gap
-  // from now to then - cornus was not subscribed).
+  // A broker that refuses a subscription is a configuration to correct: concord does not start. A broker that does
+  // not answer may be starting too: concord starts, and the checks create the subscriptions when it answers (a gap
+  // from now to then - concord was not subscribed).
   //
   bool refused     = false;
   int  unanswered  = 0;
@@ -1287,10 +1287,10 @@ bool subsStart(void)
   subscriptions *= tenants;
 
   if (unanswered == 0)
-    COR_I("%d subscription(s) on %s, notifying %s", subscriptions, cornus.brokerUrl, notifyUri);
+    COR_I("%d subscription(s) on %s, notifying %s", subscriptions, concord.brokerUrl, notifyUri);
   else
-    COR_W("the broker (%s) does not answer: %d selection(s) of %d are subscribed when it does, every %d s", cornus.brokerUrl,
-          unanswered, tenants * selections, cornus.checkInterval);
+    COR_W("the broker (%s) does not answer: %d selection(s) of %d are subscribed when it does, every %d s", concord.brokerUrl,
+          unanswered, tenants * selections, concord.checkInterval);
 
   if (pthread_create(&checkTid, NULL, checkThread, NULL) != 0)
   {

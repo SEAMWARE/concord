@@ -5,7 +5,7 @@
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
 #
-# cornus with --ngsi v2 --tenants acme: two subscriptions per selection (changes, deletions), the service path in
+# concord with --ngsi v2 --tenants acme: two subscriptions per selection (changes, deletions), the service path in
 # every record, and a v2 entity named by service path, type and id.
 #
 #   1  a creation: a record per attribute, the service path in each; a Relationship's target under object, a
@@ -15,19 +15,19 @@
 #      (coraine keeps one entity per id: not run)
 #   4  an attribute deleted: a deletion record (coraine); none from Orion, which does not name the attribute
 #   5  an entity deleted: a deletion record, no attribute
-#   6  cornus stopped, a change made, started: its two subscriptions found again (no third), one gap, then the next change
+#   6  concord stopped, a change made, started: its two subscriptions found again (no third), one gap, then the next change
 #   7  the changes subscription deleted on the broker: made again, a second gap, then the next change
 #   8  the deletions subscription set inactive: active again, a third gap
-#   9  the same NGSIv2 notification, its times fixed, posted to cornus directly: again in the same service path, no
+#   9  the same NGSIv2 notification, its times fixed, posted to concord directly: again in the same service path, no
 #      record (unchanged); in another service path, or for another type, a record each - and three keys
-#  10  deletions with the builtin dateDeleted, posted to cornus directly: an attribute ({"type": "None", "value": null},
+#  10  deletions with the builtin dateDeleted, posted to concord directly: an attribute ({"type": "None", "value": null},
 #      actionType delete, the metadata dateDeleted) and an entity (alterationType entityDelete, the attribute
 #      dateDeleted) - each record's deletedAt is the broker's dateDeleted, not the arrival
 #
 #   test/e2e-v2.sh <workDir> coraine|orion
 #
 # coraine: on the PATH, run as a copy on port 1036 with --apiPlugins ngsiv2 (exit 77, skipped, for a coraine without it). Orion: fiware/orion and mongo:8.2 in
-# Docker (the containers cornus-e2e-orion and cornus-e2e-mongo), Orion on port 21036 (below the ephemeral range, 32768-60999, where an outgoing connection may hold a port); it reaches cornus through
+# Docker (the containers concord-e2e-orion and concord-e2e-mongo), Orion on port 21036 (below the ephemeral range, 32768-60999, where an outgoing connection may hold a port); it reaches concord through
 # host.docker.internal.
 #
 set -u
@@ -35,7 +35,7 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
 brokerKind=${2:-coraine}
-port=${CORNUS_PORT_E2E:-8668}
+port=${CONCORD_PORT_E2E:-8668}
 failures=0
 
 \rm -rf "$work"; mkdir -p "$work"
@@ -56,12 +56,12 @@ J=(-H 'Content-Type: application/json')
 if [ "$brokerKind" = orion ]; then
   brokerPort=21036
   notifyHost=host.docker.internal
-  docker rm -f cornus-e2e-orion cornus-e2e-mongo > /dev/null 2>&1
-  docker network create cornus-e2e > /dev/null 2>&1
-  docker run -d --name cornus-e2e-mongo --network cornus-e2e mongo:8.2 > /dev/null
-  brokerStop() { docker rm -f cornus-e2e-orion cornus-e2e-mongo > /dev/null 2>&1; docker network rm cornus-e2e > /dev/null 2>&1; }
-  if ! docker run -d --name cornus-e2e-orion --network cornus-e2e --add-host=host.docker.internal:host-gateway -p $brokerPort:1026 \
-              "${ORION_IMAGE:-fiware/orion:4.5.0}" -dbURI mongodb://cornus-e2e-mongo > /dev/null; then
+  docker rm -f concord-e2e-orion concord-e2e-mongo > /dev/null 2>&1
+  docker network create concord-e2e > /dev/null 2>&1
+  docker run -d --name concord-e2e-mongo --network concord-e2e mongo:8.2 > /dev/null
+  brokerStop() { docker rm -f concord-e2e-orion concord-e2e-mongo > /dev/null 2>&1; docker network rm concord-e2e > /dev/null 2>&1; }
+  if ! docker run -d --name concord-e2e-orion --network concord-e2e --add-host=host.docker.internal:host-gateway -p $brokerPort:1026 \
+              "${ORION_IMAGE:-fiware/orion:4.5.0}" -dbURI mongodb://concord-e2e-mongo > /dev/null; then
     echo "FAILED  the Orion container did not start (port $brokerPort in use?) - nothing tested"
     brokerStop
     exit 1
@@ -79,7 +79,7 @@ B=http://localhost:$brokerPort/v2
 for i in $(seq 1 300); do curl -s -o /dev/null "${H[@]}" "$B/entities" && break; sleep 0.1; done
 
 #
-# A coraine without its ngsiv2 API plugin (its release image up to 0.11.1): not a failure of cornus - exit 77, skipped
+# A coraine without its ngsiv2 API plugin (its release image up to 0.11.1): not a failure of concord - exit 77, skipped
 #
 if [ "$brokerKind" = coraine ] && command grep -q "API plugin 'ngsiv2'.*not found" "$work/coraine.out"; then
   echo "        (skipped: this coraine has no ngsiv2 API plugin)"
@@ -93,25 +93,25 @@ if ! curl -s -o /dev/null "${H[@]}" "$B/entities"; then
 fi
 
 subsList() { curl -s "${H[@]}" -H 'Fiware-ServicePath: /#' "$B/subscriptions?limit=1000"; }
-subsCornus() { subsList | python3 -c 'import sys,json; print(sum(1 for s in json.load(sys.stdin) if s.get("description","").startswith("cornus:")))'; }
+subsConcord() { subsList | python3 -c 'import sys,json; print(sum(1 for s in json.load(sys.stdin) if s.get("description","").startswith("concord:")))'; }
 subsId() { subsList | python3 -c 'import sys,json; print([s["id"] for s in json.load(sys.stdin) if s.get("description")==sys.argv[1]][0])' "$1"; }
 subsStatus() { curl -s "${H[@]}" "$B/subscriptions/$1" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("status"))'; }
 
-cornusStart()
+concordStart()
 {
   mkdir -p "$work/$1"
-  "$here/cornus" --brokerUrl http://localhost:$brokerPort --ngsi v2 --tenants acme --port $port --notifyUrl http://$notifyHost:$port \
+  "$here/concord" --brokerUrl http://localhost:$brokerPort --ngsi v2 --tenants acme --port $port --notifyUrl http://$notifyHost:$port \
                  --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/records.jsonl" \
                  --checkInterval 1 --logDir "$work/$1" > "$work/$1.out" 2>&1 &
-  cornusPid=$!
+  concordPid=$!
   for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$port/health && break; sleep 0.1; done
   sleep 1
 }
-cornusStop() { kill $cornusPid; wait $cornusPid 2>/dev/null; }
+concordStop() { kill $concordPid; wait $concordPid 2>/dev/null; }
 waitRecords() { for i in $(seq 1 50); do [ "$(records)" -ge "$1" ] && return; sleep 0.1; done; }
 
 E=urn:ngsi-ld:Machine:M1
-cornusStart log1
+concordStart log1
 
 #
 # 1  a creation
@@ -172,14 +172,14 @@ check "5 an entity deleted: one record"          "$(records)" $((base + 1))
 check "5 a deletion, no attribute"               "$(lastRecords 1 | command grep '"op":"deleted"' | command grep -c -v '"attr"')" 1
 
 #
-# 6  cornus stopped, a change made, started
+# 6  concord stopped, a change made, started
 #
 E2=urn:ngsi-ld:Machine:M3
-cornusStop
+concordStop
 curl -s -o /dev/null "${H[@]}" -H 'Fiware-ServicePath: /plant1' "${J[@]}" -X POST "$B/entities" -d '{"id":"'$E2'","type":"Machine","temp":{"type":"Number","value":30}}'
 sleep 1
-cornusStart log2
-check "6 the two subscriptions found again"      "$(subsCornus)" 2
+concordStart log2
+check "6 the two subscriptions found again"      "$(subsConcord)" 2
 curl -s -o /dev/null "${H[@]}" -H 'Fiware-ServicePath: /plant1' "${J[@]}" -X PATCH "$B/entities/$E2/attrs" -d '{"temp":{"type":"Number","value":31}}'
 sleep 1.5
 check "6 one gap"                                "$(count '"op":"gap"')" 1
@@ -188,9 +188,9 @@ check "6 then the change"                        "$(lastRecords 1 | command grep
 #
 # 7  the changes subscription deleted on the broker
 #
-curl -s -o /dev/null "${H[@]}" -X DELETE "$B/subscriptions/$(subsId "cornus:broker:0:changes")"
+curl -s -o /dev/null "${H[@]}" -X DELETE "$B/subscriptions/$(subsId "concord:broker:0:changes")"
 sleep 3
-check "7 made again"                             "$(subsCornus)" 2
+check "7 made again"                             "$(subsConcord)" 2
 curl -s -o /dev/null "${H[@]}" -H 'Fiware-ServicePath: /plant1' "${J[@]}" -X PATCH "$B/entities/$E2/attrs" -d '{"temp":{"type":"Number","value":32}}'
 sleep 1.5
 check "7 a second gap"                           "$(count '"op":"gap"')" 2
@@ -199,7 +199,7 @@ check "7 then the change"                        "$(lastRecords 1 | command grep
 #
 # 8  the deletions subscription set inactive
 #
-deletions=$(subsId "cornus:broker:0:deletions")
+deletions=$(subsId "concord:broker:0:deletions")
 curl -s -o /dev/null "${H[@]}" "${J[@]}" -X PATCH "$B/subscriptions/$deletions" -d '{"status":"inactive"}'
 sleep 3
 check "8 active again"                           "$(subsStatus $deletions)" active
@@ -239,7 +239,7 @@ post '{"subscriptionId":"x","data":[{"id":"urn:ngsi-ld:Machine:K1","type":"Machi
        "alterationType":{"type":"Text","value":"entityDelete"},"dateDeleted":{"type":"DateTime","value":"2026-12-21T12:31:00.000Z"}}]}'
 check "10 an entity deleted at its dateDeleted"    "$(lastRecords 1 | command grep '"op":"deleted"' | command grep -v '"attr"' | command grep -c '"deletedAt":"2026-12-21T12:31:00.000000Z"')" 1
 
-cornusStop
+concordStop
 brokerStop
 
 [ $failures = 0 ] && echo "e2e-v2 ($brokerKind): all OK" || echo "e2e-v2 ($brokerKind): $failures FAILED"

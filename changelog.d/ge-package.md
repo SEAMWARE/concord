@@ -1,17 +1,17 @@
 ### New
 
-- `cornus --version` (`-V`): the version, the commit it was built from, and the sink interface's version.
+- `concord --version` (`-V`): the version, the commit it was built from, and the sink interface's version.
   ([Command-line options](doc/options.md))
 - `GET /health` reports each sink: its position in the journal, its backlog, the writes failed in a row, the last
   write that went through.
-  ([Operating cornus](doc/operations.md#what-to-watch))
-- The Docker image (`docker/Dockerfile`) and `docker/docker-compose.yml`: a broker and cornus, Kafka with
+  ([Operating concord](doc/operations.md#what-to-watch))
+- The Docker image (`docker/Dockerfile`) and `docker/docker-compose.yml`: a broker and concord, Kafka with
   `--profile kafka`.
   ([Installation](doc/installation.md))
 
 ### Changed behaviour
 
-- cornus starts when its broker does not answer yet, and makes its subscriptions at the first check the broker
+- concord starts when its broker does not answer yet, and makes its subscriptions at the first check the broker
   answers - a gap from its start. A broker that refuses a subscription still stops the start.
   ([Gaps](doc/guarantees.md#gaps))
 - A notification refused - 503 (the journal full), 413, 500 - opens a gap: the broker does not send it again.
@@ -28,8 +28,8 @@
 - A stop answers the notifications on their way into the journal - they were written but left unanswered, and the
   broker counted them as failed.
   ([Design](doc/design.md#stopping))
-- `--pluginDir`'s default is where `make install` puts the sinks (`$PREFIX/lib/cornus/sinks`).
-- librdkafka's messages go to cornus's log, not to stderr.
+- `--pluginDir`'s default is where `make install` puts the sinks (`$PREFIX/lib/concord/sinks`).
+- librdkafka's messages go to concord's log, not to stderr.
 
 ### Documentation
 

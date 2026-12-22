@@ -249,8 +249,8 @@ int journalInit(const char* dir, int64_t maxBytes, int64_t segmentBytes)
   }
 
   //
-  // One cornus per journal directory: two would write the same segments, cursors and alive file. The lock is held
-  // until the process ends (the descriptor is never closed), so a cornus that dies releases it.
+  // One concord per journal directory: two would write the same segments, cursors and alive file. The lock is held
+  // until the process ends (the descriptor is never closed), so a concord that dies releases it.
   //
   char lockPath[1400];
   snprintf(lockPath, sizeof(lockPath), "%s/lock", dir);
@@ -265,7 +265,7 @@ int journalInit(const char* dir, int64_t maxBytes, int64_t segmentBytes)
   if (flock(lockFd, LOCK_EX | LOCK_NB) != 0)
   {
     if (errno == EWOULDBLOCK)
-      COR_E("the journal directory %s is in use by another cornus (it holds %s): one journal, one cornus", dir, lockPath);
+      COR_E("the journal directory %s is in use by another concord (it holds %s): one journal, one concord", dir, lockPath);
     else
       COR_E("cannot lock the journal's lock file %s: %s", lockPath, strerror(errno));
     close(lockFd);

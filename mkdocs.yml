@@ -1,7 +1,7 @@
-site_name: cornus
-site_url: https://cornus.readthedocs.io
-repo_url: https://github.com/SEAMWARE/cornus
-site_description: cornus - NGSI-LD history from any broker into data sinks
+site_name: concord
+site_url: https://fiware-concord.readthedocs.io
+repo_url: https://github.com/SEAMWARE/concord
+site_description: concord - NGSI-LD history from any broker into data sinks
 docs_dir: doc
 site_dir: html
 markdown_extensions: [toc, fenced_code, tables, admonition, footnotes]
@@ -26,7 +26,7 @@ nav:
   - The record: records.md
   - Sinks: sinks.md
   - Gaps, duplicates and what "no loss" means: guarantees.md
-  - Operating cornus: operations.md
+  - Operating concord: operations.md
   - Brokers: brokers.md
   - Design: design.md
   - Writing a sink: writing-a-sink.md

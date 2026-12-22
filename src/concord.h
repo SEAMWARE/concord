@@ -1,8 +1,8 @@
-#ifndef CORNUS_CORNUS_H_
-#define CORNUS_CORNUS_H_
+#ifndef CONCORD_CONCORD_H_
+#define CONCORD_CONCORD_H_
 
 //
-// FILE            cornus.h - the options and the state every part of cornus reads
+// FILE            concord.h - the options and the state every part of concord reads
 //
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
@@ -24,15 +24,15 @@
 
 
 
-typedef struct Cornus
+typedef struct Concord
 {
   //
   // Options
   //
   int          port;              // where the notifications come in
   char*        brokerUrl;         // e.g. http://broker:1026 - the NGSI-LD API's base, without /ngsi-ld/v1
-  char*        source;            // cornus's name for that broker - in every record and in the notification path
-  char*        notifyUrl;         // how the broker reaches cornus (default http://<hostname>:<port>)
+  char*        source;            // concord's name for that broker - in every record and in the notification path
+  char*        notifyUrl;         // how the broker reaches concord (default http://<hostname>:<port>)
   char*        tenants;           // comma-separated; "" = the default tenant only
   char*        entityTypes;       // comma-separated; "*" (default) = every entity
   char*        ngsi;              // "ld" (default) or "v2": the subscriptions' API, for the selections that do not say
@@ -57,8 +57,8 @@ typedef struct Cornus
   //
   volatile bool  stopping;
   int64_t        startedAt;       // ns
-} Cornus;
+} Concord;
 
-extern Cornus cornus;
+extern Concord concord;
 
-#endif  // CORNUS_CORNUS_H_
+#endif  // CONCORD_CONCORD_H_

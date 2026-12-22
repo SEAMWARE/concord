@@ -1,5 +1,5 @@
-#ifndef CORNUS_SUBS_H_
-#define CORNUS_SUBS_H_
+#ifndef CONCORD_SUBS_H_
+#define CONCORD_SUBS_H_
 
 //
 // FILE            subs.h - the subscription manager
@@ -34,7 +34,7 @@ extern void     subsStop(void);
 //
 // subsGapTake - the start of the tenant's open gap, and the gap closed; 0 if it has none. The receiver calls it for
 // each notification: the gap it returns ends with that notification (a broker that saw its notifications fail may
-// drop the next ones for the endpoint's cooldown - so a gap does not end when cornus starts, but when a
+// drop the next ones for the endpoint's cooldown - so a gap does not end when concord starts, but when a
 // notification comes through).
 //
 extern int64_t  subsGapTake(const char* tenant);
@@ -45,4 +45,4 @@ extern int64_t  subsGapTake(const char* tenant);
 //
 extern void     subsGapOpen(const char* tenant, int64_t from);
 
-#endif  // CORNUS_SUBS_H_
+#endif  // CONCORD_SUBS_H_

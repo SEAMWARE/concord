@@ -11,5 +11,5 @@
 ### Changed behaviour
 
 - The sink interface is version 2 (`servicePath` in the record): a sink built for version 1 is refused - rebuild it.
-  The journal's entries are version 2; a journal written by an earlier cornus is read as it is.
+  The journal's entries are version 2; a journal written by an earlier concord is read as it is.
   ([Writing a sink](doc/writing-a-sink.md))

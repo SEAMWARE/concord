@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# FILE            e2e-guarantees.sh - what cornus promises, each case forced
+# FILE            e2e-guarantees.sh - what concord promises, each case forced
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -11,7 +11,7 @@
 #   2  an update: a record for the changed attribute only (the notification carries all four)
 #   3  the sink down (--jsonlFailWhile) while three updates come: nothing written meanwhile; when it is back, the
 #      three records, and no other (the change cache rolled back with each failed batch)
-#   4  cornus stopped, an update made, cornus started: the sink goes on from its cursor - none of the records of
+#   4  concord stopped, an update made, concord started: the sink goes on from its cursor - none of the records of
 #      before written again. The broker, having seen a notification fail, may drop the next ones for a while
 #      (the endpoint's cooldown, --cooldown); updates every 2 s until one comes through, and just before it a gap record, from the last
 #      check before the stop to that notification
@@ -22,17 +22,17 @@
 #   7  the broker down for two subscription checks: no gap record (a broker that does not answer says nothing of its
 #      subscriptions); back, empty (ramDB): the subscription found gone, created again, and with the first change
 #      one gap record
-#   8  cornus started while the broker is down: it stays up; when the broker comes, the subscription is made, and the
-#      first change comes after a gap from cornus's start (it was not subscribed)
+#   8  concord started while the broker is down: it stays up; when the broker comes, the subscription is made, and the
+#      first change comes after a gap from concord's start (it was not subscribed)
 #
-#   9  the broker cannot reach cornus while it runs (a relay in between, stopped): the broker's notifications fail,
-#      and it does not send them again. cornus learns it from the subscription's notification.lastFailure at its next
+#   9  the broker cannot reach concord while it runs (a relay in between, stopped): the broker's notifications fail,
+#      and it does not send them again. concord learns it from the subscription's notification.lastFailure at its next
 #      check, says so in the log, and the first change that comes through after the relay is back comes after a gap
 #      record, from the check before the failure
 #
 #   test/e2e-guarantees.sh <workDir>      (default: a new directory under /tmp)
 #
-# Ports: BROKER_PORT (1036), CORNUS_PORT_E2E (8668) and the relay of case 9, CORNUS_PORT_E2E + 2.
+# Ports: BROKER_PORT (1036), CONCORD_PORT_E2E (8668) and the relay of case 9, CONCORD_PORT_E2E + 2.
 #
 set -u
 
@@ -45,14 +45,14 @@ brokerBin=""
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
 brokerPort=${BROKER_PORT:-1036}
-cornusPort=${CORNUS_PORT_E2E:-8668}
+concordPort=${CONCORD_PORT_E2E:-8668}
 url=http://localhost:$brokerPort/ngsi-ld/v1
 records=$work/records.jsonl
 failFile=$work/sink-down
 failures=0
-cornusPid=
+concordPid=
 
-\rm -rf "$work/journal" "$records" "$failFile" "$work"/cornus*.log "$work"/cornus*.out
+\rm -rf "$work/journal" "$records" "$failFile" "$work"/concord*.log "$work"/concord*.out
 mkdir -p "$work"
 
 ok()     { echo "OK      $1"; }
@@ -81,21 +81,21 @@ untilThrough()
   echo none
 }
 
-cornusStart()
+concordStart()
 {
   local n=$1; shift
-  "$here/cornus" --brokerUrl http://localhost:$brokerPort --port $cornusPort --notifyUrl "${notifyUrl:-http://localhost:$cornusPort}" \
+  "$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl "${notifyUrl:-http://localhost:$concordPort}" \
                  --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$records" \
-                 --jsonlFailWhile "$failFile" --logDir "$work/log$n" --checkInterval 2 "$@" > "$work/cornus$n.out" 2>&1 &
-  cornusPid=$!
-  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$cornusPort/health && break; sleep 0.1; done
+                 --jsonlFailWhile "$failFile" --logDir "$work/log$n" --checkInterval 2 "$@" > "$work/concord$n.out" 2>&1 &
+  concordPid=$!
+  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
   sleep 0.5
 }
 
-cornusStop()
+concordStop()
 {
-  kill $cornusPid 2>/dev/null; wait $cornusPid 2>/dev/null
-  cornusPid=
+  kill $concordPid 2>/dev/null; wait $concordPid 2>/dev/null
+  concordPid=
 }
 
 waitCount()   # waitCount <n> <seconds>: until the records file has n lines
@@ -106,9 +106,9 @@ waitCount()   # waitCount <n> <seconds>: until the records file has n lines
 
 mkdir -p "$work/log1" "$work/log2" "$work/log3" "$work/log4" "$work/log5" "$work/log6" "$work/log7"
 
-relayPort=$((cornusPort + 2))
+relayPort=$((concordPort + 2))
 relayPid=
-relayStart()   # a TCP relay from relayPort to cornus: what the broker reaches cornus through in case 9
+relayStart()   # a TCP relay from relayPort to concord: what the broker reaches concord through in case 9
 {
   python3 -I -c '
 import socket, sys, threading
@@ -133,7 +133,7 @@ while True:
         continue
     threading.Thread(target=pump, args=(c, u), daemon=True).start()
     threading.Thread(target=pump, args=(u, c), daemon=True).start()
-' $relayPort $cornusPort >> "$work/relay.out" 2>&1 &
+' $relayPort $concordPort >> "$work/relay.out" 2>&1 &
   relayPid=$!
   for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$relayPort/health && break; sleep 0.1; done
 }
@@ -147,7 +147,7 @@ E=urn:ngsi-ld:Machine:M1
 temp() { req PATCH /entities/$E/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
 
 # ---------------------------------------------------------------------------------------------------------------
-cornusStart 1
+concordStart 1
 
 check "1 create: 201"                   "$(req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":20},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"}}")" 201
 waitCount 4 5
@@ -164,21 +164,21 @@ touch "$failFile"
 temp 22; sleep 0.2; temp 23; sleep 0.2; temp 24
 sleep 2
 check "3 sink down: nothing written"    "$(count)" 5
-check "3 /health: failing, behind"     "$(curl -s http://localhost:$cornusPort/health | python3 -c 'import sys, json; k = json.load(sys.stdin)["sinks"][0]; print(k["failures"] > 0, k["behind"] > 0)')" "True True"
+check "3 /health: failing, behind"     "$(curl -s http://localhost:$concordPort/health | python3 -c 'import sys, json; k = json.load(sys.stdin)["sinks"][0]; print(k["failures"] > 0, k["behind"] > 0)')" "True True"
 \rm -f "$failFile"
 waitCount 8 40
 sleep 1
 check "3 sink back: three records"      "$(count)" 8
 check "3 sink back: all temperature"    "$(lastOps 3)" "updated:temperature updated:temperature updated:temperature"
 check "3 no duplicates"                 "$(keys)" 8
-check "3 /health: caught up"           "$(curl -s http://localhost:$cornusPort/health | python3 -c 'import sys, json; k = json.load(sys.stdin)["sinks"][0]; print(k["failures"], k["behind"], k["lastWriteAt"] is not None)')" "0 0 True"
-check "3 the failures were logged"      "$(logged "$work/log1/cornus.log" 'not written')" yes
+check "3 /health: caught up"           "$(curl -s http://localhost:$concordPort/health | python3 -c 'import sys, json; k = json.load(sys.stdin)["sinks"][0]; print(k["failures"], k["behind"], k["lastWriteAt"] is not None)')" "0 0 True"
+check "3 the failures were logged"      "$(logged "$work/log1/concord.log" 'not written')" yes
 
 # ---------------------------------------------------------------------------------------------------------------
-cornusStop
+concordStop
 temp 25                                  # notified to nobody
 before=$(count)
-cornusStart 2
+concordStart 2
 sleep 1
 check "4 restart: nothing written again" "$(count)" $before
 v=$(untilThrough 26)
@@ -192,19 +192,19 @@ check "4 the gap, then every attribute"  "$(tail -n 5 "$records" | python3 -c 'i
 check "4 after the gap: one new key"     "$(keys)" $((before + 2))
 
 # ---------------------------------------------------------------------------------------------------------------
-cornusStop
+concordStop
 seg=$(ls "$work"/journal/*.jnl | tail -1)
 printf 'CNUS\x40\x00\x00\x00torn' >> "$seg"
-cornusStart 3
-check "5 torn tail: cut, said in the log" "$(logged "$work/log3/cornus.log" 'cut off')" yes
+concordStart 3
+check "5 torn tail: cut, said in the log" "$(logged "$work/log3/concord.log" 'cut off')" yes
 v=$(untilThrough $((v + 100)))
 check "5 torn tail: the journal goes on" "$([ "$v" != none ] && echo yes || echo no)" yes
 
 # ---------------------------------------------------------------------------------------------------------------
-cornusStop
+concordStop
 \rm -rf "$work/journal"
 touch "$failFile"
-cornusStart 4 --journalMaxMb 1
+concordStart 4 --journalMaxMb 1
 big=$(head -c 300000 /dev/zero | tr '\0' 'x')
 for i in 1 2 3 4 5; do
   echo "{\"blob\":{\"type\":\"Property\",\"value\":\"$i$big\"}}" > "$work/blob.json"
@@ -212,7 +212,7 @@ for i in 1 2 3 4 5; do
   sleep 0.3
 done
 sleep 1
-check "6 journal full: 503, logged"     "$(logged "$work/log4/cornus.log" 'the journal is full')" yes
+check "6 journal full: 503, logged"     "$(logged "$work/log4/concord.log" 'the journal is full')" yes
 gaps=$(command grep -c '"op":"gap"' "$records")
 \rm -f "$failFile"
 sleep 8                                   # the sink back (its retry waits up to 4 s by now): the journal emptied
@@ -222,10 +222,10 @@ check "6 room again: a change comes through" "$([ "$v" != none ] && echo yes || 
 check "6 the refused ones: one gap record" "$(( $(command grep -c '"op":"gap"' "$records") - gaps ))" 1
 
 # ---------------------------------------------------------------------------------------------------------------
-cornusStop
+concordStop
 \rm -rf "$work/journal" "$records"
 mkdir -p "$work/log5"
-cornusStart 5
+concordStart 5
 kill $brokerPid; wait $brokerPid 2>/dev/null
 sleep 5                                   # two checks, --checkInterval 2
 check "7 broker down: no gap record"    "$(count)" 0
@@ -233,21 +233,21 @@ check "7 broker down: no gap record"    "$(count)" 0
 brokerPid=$!
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 sleep 3                                   # a check: the subscription is gone, created again
-check "7 broker back: recreated, logged" "$(logged "$work/log5/cornus.log" 'is not on the broker')" yes
+check "7 broker back: recreated, logged" "$(logged "$work/log5/concord.log" 'is not on the broker')" yes
 req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":30}}" > /dev/null
 waitCount 2 5
 sleep 0.5
 check "7 one gap, then the create"      "$(lastOps 9)" "gap:- updated:temperature"
 
 # ---------------------------------------------------------------------------------------------------------------
-cornusStop
+concordStop
 kill $brokerPid; wait $brokerPid 2>/dev/null
 \rm -rf "$work/journal" "$records"
 mkdir -p "$work/log6"
-cornusStart 6
+concordStart 6
 sleep 3
-check "8 broker down at start: cornus runs" "$(kill -0 $cornusPid 2>/dev/null && echo yes || echo no)" yes
-check "8 said in the log"                "$(logged "$work/log6/cornus.log" 'does not answer')" yes
+check "8 broker down at start: concord runs" "$(kill -0 $concordPid 2>/dev/null && echo yes || echo no)" yes
+check "8 said in the log"                "$(logged "$work/log6/concord.log" 'does not answer')" yes
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine3.out" 2>&1 &
 brokerPid=$!
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
@@ -258,9 +258,9 @@ sleep 0.5
 check "8 a gap, then the create"        "$(lastOps 9)" "gap:- updated:temperature"
 
 # ---------------------------------------------------------------------------------------------------------------
-cornusStop
+concordStop
 \rm -rf "$work/journal" "$records"
-notifyUrl=http://localhost:$relayPort cornusStart 7
+notifyUrl=http://localhost:$relayPort concordStart 7
 relayStart
 sleep 3                                   # a check: the subscription points at the relay
 temp 50
@@ -269,7 +269,7 @@ check "9 through the relay: the change"  "$(lastOps 1)" "updated:temperature"
 kill $relayPid; wait $relayPid 2>/dev/null
 temp 51                                   # the broker cannot deliver it
 sleep 5                                   # two checks: the failure seen
-check "9 the failure seen, logged"       "$(logged "$work/log7/cornus.log" 'a notification failed')" yes
+check "9 the failure seen, logged"       "$(logged "$work/log7/concord.log" 'a notification failed')" yes
 relayStart
 v=$(untilThrough 52)
 check "9 relay back: a change comes through" "$([ "$v" != none ] && echo yes || echo no)" yes
@@ -277,7 +277,7 @@ check "9 the failed one is not there"    "$(command grep -c '"value":51[,}]' "$r
 check "9 a gap, then the change"         "$(tail -n 2 "$records" | python3 -c 'import sys, json; print(" ".join(r["op"] + ":" + r.get("attr", "-") for r in map(json.loads, sys.stdin)))')" "gap:- updated:temperature"
 kill $relayPid; wait $relayPid 2>/dev/null
 
-cornusStop
+concordStop
 kill $brokerPid; wait $brokerPid 2>/dev/null
 
 [ $failures = 0 ] && echo "e2e-guarantees: all OK" || echo "e2e-guarantees: $failures FAILED"

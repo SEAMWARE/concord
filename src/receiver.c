@@ -41,12 +41,12 @@
 #include "corLog/corLog.h"               // COR_E, COR_W, COR_I, COR_T
 #include "corHttp/CorHttp.h"             // CorHttpServer, CorHttpConn, corHttp*
 
-#include "cornus.h"                      // cornus
+#include "concord.h"                      // concord
 #include "envelope.h"                    // envelopeSize, envelopeEncode
 #include "journal.h"                     // journalAppendBatch, journalStart, journalEnd
 #include "sinks.h"                       // sinksHealth
 #include "subs.h"                        // subsGapTake, subsGapOpen
-#include "version.h"                     // CORNUS_VERSION
+#include "version.h"                     // CONCORD_VERSION
 #include "receiver.h"                    // Own interface
 
 
@@ -133,7 +133,7 @@ static void healthRespond(CorHttpConn* connP)
 {
   int   size = 512 + 256 * 8;      // 8 sinks at most (sinks.c)
   char* body = corAlloc(&connP->alloc, size);
-  int   len  = snprintf(body, size, "{\"status\":\"ok\",\"version\":\"" CORNUS_VERSION "\",\"journalStart\":%llu,\"journalEnd\":%llu,\"sinks\":",
+  int   len  = snprintf(body, size, "{\"status\":\"ok\",\"version\":\"" CONCORD_VERSION "\",\"journalStart\":%llu,\"journalEnd\":%llu,\"sinks\":",
                         (unsigned long long) journalStart(), (unsigned long long) journalEnd());
 
   len += sinksHealth(&body[len], size - len - 1);
@@ -160,16 +160,16 @@ static void requestCb(CorHttpConn* connP)
   }
 
   //
-  // /notify/<source>: NGSI-LD; /notify/<source>/v2: NGSIv2 - cornus wrote the URL into each subscription it made
+  // /notify/<source>: NGSI-LD; /notify/<source>/v2: NGSIv2 - concord wrote the URL into each subscription it made
   //
   int  prefixLen = sizeof("/notify/") - 1;
-  int  sourceLen = strlen(cornus.source);
+  int  sourceLen = strlen(concord.source);
   int  ldLen     = prefixLen + sourceLen;
   bool v2        = false;
 
   if ((connP->method.len != sizeof("POST") - 1) || (strncmp(connP->method.s, "POST", sizeof("POST") - 1) != 0) ||
       (connP->path.len < ldLen) || (strncmp(connP->path.s, "/notify/", prefixLen) != 0) ||
-      (strncmp(connP->path.s + prefixLen, cornus.source, sourceLen) != 0))
+      (strncmp(connP->path.s + prefixLen, concord.source, sourceLen) != 0))
   {
     corHttpResponseStatus(connP, 404);
     return;
@@ -208,7 +208,7 @@ static void requestCb(CorHttpConn* connP)
     return;
   }
 
-  int   entryLen = envelopeSize(tenant, cornus.source, servicePath, connP->body.len);
+  int   entryLen = envelopeSize(tenant, concord.source, servicePath, connP->body.len);
   char* entry    = malloc(entryLen);
 
   if (entry == NULL)
@@ -219,7 +219,7 @@ static void requestCb(CorHttpConn* connP)
   }
 
   int64_t now = nowNs();
-  envelopeEncode(entry, now, (v2 == true) ? 'V' : 'N', 0, tenant, cornus.source, servicePath, connP->body.s, connP->body.len);
+  envelopeEncode(entry, now, (v2 == true) ? 'V' : 'N', 0, tenant, concord.source, servicePath, connP->body.s, connP->body.len);
 
   //
   // The tenant's open gap ends here: its record goes into the journal just before this notification
@@ -227,10 +227,10 @@ static void requestCb(CorHttpConn* connP)
   int64_t gapFrom = subsGapTake(tenant);
   if (gapFrom != 0)
   {
-    int   gapLen = envelopeSize(tenant, cornus.source, "", 0);
+    int   gapLen = envelopeSize(tenant, concord.source, "", 0);
     char* gap    = malloc(gapLen);
 
-    envelopeEncode(gap, now, 'G', gapFrom, tenant, cornus.source, "", NULL, 0);
+    envelopeEncode(gap, now, 'G', gapFrom, tenant, concord.source, "", NULL, 0);
     if (enqueue(NULL, gap, gapLen) == false)
     {
       free(gap);
@@ -298,8 +298,8 @@ static void* journalThread(void* argP)
       lenV[ix]  = batchV[ix].entryLen;
     }
 
-    if (cornus.testJournalDelayMs > 0)
-      usleep(cornus.testJournalDelayMs * 1000);
+    if (concord.testJournalDelayMs > 0)
+      usleep(concord.testJournalDelayMs * 1000);
 
     int rc     = journalAppendBatch((const char**) dataV, lenV, taken, NULL);
     int status = (rc == 0) ? 200 : (rc == -2) ? 503 : 500;
@@ -353,13 +353,13 @@ static void* journalThread(void* argP)
 //
 int receiverGap(const char* tenant, int64_t gapFrom)
 {
-  int   entryLen = envelopeSize(tenant, cornus.source, "", 0);
+  int   entryLen = envelopeSize(tenant, concord.source, "", 0);
   char  entry[512];
 
   if (entryLen > (int) sizeof(entry))
     return -1;
 
-  envelopeEncode(entry, nowNs(), 'G', gapFrom, tenant, cornus.source, "", NULL, 0);
+  envelopeEncode(entry, nowNs(), 'G', gapFrom, tenant, concord.source, "", NULL, 0);
 
   return journalAppend(entry, entryLen, NULL);
 }
@@ -388,9 +388,9 @@ static void* serve(void* argP)
 //
 bool receiverStart(void)
 {
-  if (corHttpInit(&server, cornus.port, 64, requestCb) != CorHttpOk)
+  if (corHttpInit(&server, concord.port, 64, requestCb) != CorHttpOk)
   {
-    COR_E("the notification listener: port %d could not be opened", cornus.port);
+    COR_E("the notification listener: port %d could not be opened", concord.port);
     return false;
   }
 
@@ -408,7 +408,7 @@ bool receiverStart(void)
     return false;
   }
 
-  COR_I("notifications are taken on port %d, POST /notify/%s", cornus.port, cornus.source);
+  COR_I("notifications are taken on port %d, POST /notify/%s", concord.port, concord.source);
   return true;
 }
 

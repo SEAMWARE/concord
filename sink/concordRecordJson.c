@@ -1,5 +1,5 @@
 //
-// FILE            cornusRecordJson.c - a CornusRecord as one line of JSON
+// FILE            concordRecordJson.c - a ConcordRecord as one line of JSON
 //
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
@@ -21,22 +21,22 @@
 #include <string.h>                      // strlen, memcpy
 #include <time.h>                        // gmtime_r
 
-#include "cornusRecordJson.h"            // Own interface
+#include "concordRecordJson.h"            // Own interface
 
 
 
 // -----------------------------------------------------------------------------
 //
-// cornusJsonBufInit / cornusJsonBufRelease -
+// concordJsonBufInit / concordJsonBufRelease -
 //
-void cornusJsonBufInit(CornusJsonBuf* bP)
+void concordJsonBufInit(ConcordJsonBuf* bP)
 {
   bP->buf  = NULL;
   bP->len  = 0;
   bP->size = 0;
 }
 
-void cornusJsonBufRelease(CornusJsonBuf* bP)
+void concordJsonBufRelease(ConcordJsonBuf* bP)
 {
   if (bP->buf != NULL) free(bP->buf);
 
@@ -51,7 +51,7 @@ void cornusJsonBufRelease(CornusJsonBuf* bP)
 //
 // room - at least n more bytes (and the NUL)
 //
-static void room(CornusJsonBuf* bP, int n)
+static void room(ConcordJsonBuf* bP, int n)
 {
   if (bP->len + n + 1 <= bP->size)
     return;
@@ -70,7 +70,7 @@ static void room(CornusJsonBuf* bP, int n)
 //
 // raw - bytes as they are
 //
-static void raw(CornusJsonBuf* bP, const char* s, int n)
+static void raw(ConcordJsonBuf* bP, const char* s, int n)
 {
   room(bP, n);
   memcpy(&bP->buf[bP->len], s, n);
@@ -82,9 +82,9 @@ static void raw(CornusJsonBuf* bP, const char* s, int n)
 
 // -----------------------------------------------------------------------------
 //
-// cornusJsonNewline -
+// concordJsonNewline -
 //
-void cornusJsonNewline(CornusJsonBuf* bP)
+void concordJsonNewline(ConcordJsonBuf* bP)
 {
   raw(bP, "\n", 1);
 }
@@ -95,7 +95,7 @@ void cornusJsonNewline(CornusJsonBuf* bP)
 //
 // string - a JSON string, escaped
 //
-static void string(CornusJsonBuf* bP, const char* s)
+static void string(ConcordJsonBuf* bP, const char* s)
 {
   static const char hex[] = "0123456789abcdef";
   int               n     = strlen(s);
@@ -137,7 +137,7 @@ static void string(CornusJsonBuf* bP, const char* s)
 //
 // member - ,"name": then the caller's value (the first member gets no comma)
 //
-static void member(CornusJsonBuf* bP, const char* name, int* firstP)
+static void member(ConcordJsonBuf* bP, const char* name, int* firstP)
 {
   if (*firstP == 0)
     raw(bP, ",", 1);
@@ -147,7 +147,7 @@ static void member(CornusJsonBuf* bP, const char* name, int* firstP)
   raw(bP, ":", 1);
 }
 
-static void memberString(CornusJsonBuf* bP, const char* name, const char* value, int* firstP)
+static void memberString(ConcordJsonBuf* bP, const char* name, const char* value, int* firstP)
 {
   if (value == NULL)
     return;
@@ -156,7 +156,7 @@ static void memberString(CornusJsonBuf* bP, const char* name, const char* value,
   string(bP, value);
 }
 
-static void memberJson(CornusJsonBuf* bP, const char* name, const char* json, int* firstP)
+static void memberJson(ConcordJsonBuf* bP, const char* name, const char* json, int* firstP)
 {
   if (json == NULL)
     return;
@@ -165,7 +165,7 @@ static void memberJson(CornusJsonBuf* bP, const char* name, const char* json, in
   raw(bP, json, strlen(json));
 }
 
-static void memberTime(CornusJsonBuf* bP, const char* name, int64_t ns, int* firstP)
+static void memberTime(ConcordJsonBuf* bP, const char* name, int64_t ns, int* firstP)
 {
   if (ns == 0)
     return;
@@ -192,15 +192,15 @@ static void memberTime(CornusJsonBuf* bP, const char* name, int64_t ns, int* fir
 
 // -----------------------------------------------------------------------------
 //
-// cornusOpName -
+// concordOpName -
 //
-const char* cornusOpName(CornusOp op)
+const char* concordOpName(ConcordOp op)
 {
   switch (op)
   {
-  case CornusOpUpdated:  return "updated";
-  case CornusOpDeleted:  return "deleted";
-  case CornusOpGap:      return "gap";
+  case ConcordOpUpdated:  return "updated";
+  case ConcordOpDeleted:  return "deleted";
+  case ConcordOpGap:      return "gap";
   }
 
   return "unknown";
@@ -210,9 +210,9 @@ const char* cornusOpName(CornusOp op)
 
 // -----------------------------------------------------------------------------
 //
-// cornusRecordJson -
+// concordRecordJson -
 //
-void cornusRecordJson(CornusJsonBuf* bP, const CornusRecord* recP)
+void concordRecordJson(ConcordJsonBuf* bP, const ConcordRecord* recP)
 {
   int  first = 1;
   char text[64];
@@ -221,7 +221,7 @@ void cornusRecordJson(CornusJsonBuf* bP, const CornusRecord* recP)
 
   snprintf(text, sizeof(text), "%016llx", (unsigned long long) recP->key);
   memberString(bP, "key",        text,                   &first);
-  memberString(bP, "op",         cornusOpName(recP->op), &first);
+  memberString(bP, "op",         concordOpName(recP->op), &first);
   memberString(bP, "source",     recP->source,           &first);
   memberString(bP, "tenant",     recP->tenant,           &first);
   memberString(bP, "servicePath", recP->servicePath,     &first);
@@ -233,36 +233,36 @@ void cornusRecordJson(CornusJsonBuf* bP, const CornusRecord* recP)
 
   switch (recP->valueKind)
   {
-  case CornusValueNumber:
+  case ConcordValueNumber:
     snprintf(text, sizeof(text), "%.17g", recP->valueNumber);
     memberJson(bP, "value", text, &first);
     break;
 
-  case CornusValueInteger:
+  case ConcordValueInteger:
     snprintf(text, sizeof(text), "%lld", (long long) recP->valueInteger);
     memberJson(bP, "value", text, &first);
     break;
 
-  case CornusValueBool:
+  case ConcordValueBool:
     memberJson(bP, "value", recP->valueBool ? "true" : "false", &first);
     break;
 
-  case CornusValueText:
+  case ConcordValueText:
     memberString(bP, "value", recP->valueText, &first);
     break;
 
-  case CornusValueObject:
+  case ConcordValueObject:
     if (recP->valueText != NULL)
       memberString(bP, "object", recP->valueText, &first);
     else
       memberJson(bP, "object", recP->valueJson, &first);     // several targets
     break;
 
-  case CornusValueJson:
+  case ConcordValueJson:
     memberJson(bP, "value", recP->valueJson, &first);
     break;
 
-  case CornusValueNone:
+  case ConcordValueNone:
     break;
   }
 

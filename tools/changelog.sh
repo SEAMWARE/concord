@@ -24,7 +24,7 @@
 #                                             (default: today), in place of the unreleased one if there is
 #                                             one, and the entry files are removed (git rm; one not committed yet too)
 #
-# Run from anywhere in the cornus checkout.
+# Run from anywhere in the concord checkout.
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0

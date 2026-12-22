@@ -1,5 +1,5 @@
 #
-# Static analysis: GitHub CodeQL over cornus's C (the cor-libs are built, not analysed), security-extended queries,
+# Static analysis: GitHub CodeQL over concord's C (the cor-libs are built, not analysed), security-extended queries,
 # on every pull request and every push to main
 #
 # Copyright 2026 Seamware
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: cornus
+          path: concord
 
       - name: Packages, DuckDB, the cor-libs
         run: |
@@ -47,7 +47,7 @@ jobs:
           build-mode: manual
           queries: security-extended
 
-      - name: Build cornus (what CodeQL analyses)
-        run: make -C cornus -j"$(nproc)"
+      - name: Build concord (what CodeQL analyses)
+        run: make -C concord -j"$(nproc)"
 
       - uses: github/codeql-action/analyze@v4

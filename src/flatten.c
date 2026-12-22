@@ -1,5 +1,5 @@
 //
-// FILE            flatten.c - a journal entry (a notification) to CornusRecords
+// FILE            flatten.c - a journal entry (a notification) to ConcordRecords
 //
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
@@ -16,7 +16,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// A notification (TS 104-175 5.2.6.9.1) holds `data`, an array of entities in the normalized format (cornus's
+// A notification (TS 104-175 5.2.6.9.1) holds `data`, an array of entities in the normalized format (concord's
 // subscriptions ask for it, with sysAttrs). Each attribute instance - an attribute, or one of its datasetId
 // instances - becomes one record:
 //
@@ -45,7 +45,7 @@
 #include "corTree/corTreeBuilder.h"      // corTreeObject, corTreeChildAdd, corTreeChildRemove
 #include "corTree/corTreeLookup.h"       // corTreeLookup
 
-#include "CornusSink.h"                  // CornusRecord
+#include "ConcordSink.h"                  // ConcordRecord
 #include "envelope.h"                    // Envelope, envelopeDecode
 #include "isoTime.h"                     // isoTimeParse
 #include "flatten.h"                     // Own interface
@@ -383,9 +383,9 @@ typedef struct Flatten
 //
 // recordInit - the members every record of an entity has
 //
-static void recordInit(Flatten* fP, CornusRecord* recP, const char* entityId, const char* entityType)
+static void recordInit(Flatten* fP, ConcordRecord* recP, const char* entityId, const char* entityType)
 {
-  memset(recP, 0, sizeof(CornusRecord));
+  memset(recP, 0, sizeof(ConcordRecord));
 
   recP->source     = fP->envP->source;
   recP->tenant     = (fP->envP->tenant[0] != 0) ? fP->envP->tenant : NULL;
@@ -401,7 +401,7 @@ static void recordInit(Flatten* fP, CornusRecord* recP, const char* entityId, co
 //
 // emit -
 //
-static int emit(Flatten* fP, CornusRecord* recP)
+static int emit(Flatten* fP, ConcordRecord* recP)
 {
   ++fP->records;
   return fP->recordCb(recP, fP->ctx);
@@ -425,40 +425,40 @@ static uint64_t keyBase(Flatten* fP)
 //
 // valueSet - the record's value from the attribute's value member
 //
-static void valueSet(Flatten* fP, CornusRecord* recP, CorNode* valueP)
+static void valueSet(Flatten* fP, ConcordRecord* recP, CorNode* valueP)
 {
   bool isObject = (strcmp(valueP->name, "object") == 0) || (strcmp(valueP->name, "objectList") == 0);   // targets
 
   switch (valueP->type)
   {
   case CorString:
-    recP->valueKind = isObject ? CornusValueObject : CornusValueText;
+    recP->valueKind = isObject ? ConcordValueObject : ConcordValueText;
     recP->valueText = valueP->value.s;
     break;
 
   case CorInt:
-    recP->valueKind    = CornusValueInteger;
+    recP->valueKind    = ConcordValueInteger;
     recP->valueInteger = valueP->value.i;
     break;
 
   case CorFloat:
-    recP->valueKind   = CornusValueNumber;
+    recP->valueKind   = ConcordValueNumber;
     recP->valueNumber = valueP->value.f;
     break;
 
   case CorBoolean:
-    recP->valueKind = CornusValueBool;
+    recP->valueKind = ConcordValueBool;
     recP->valueBool = valueP->value.b;
     break;
 
   case CorObject:
   case CorArray:
-    recP->valueKind = isObject ? CornusValueObject : CornusValueJson;     // several targets: valueJson, valueText NULL
+    recP->valueKind = isObject ? ConcordValueObject : ConcordValueJson;     // several targets: valueJson, valueText NULL
     recP->valueJson = render(fP->allocP, valueP);
     break;
 
   default:
-    recP->valueKind = CornusValueNone;
+    recP->valueKind = ConcordValueNone;
     break;
   }
 
@@ -474,7 +474,7 @@ static void valueSet(Flatten* fP, CornusRecord* recP, CorNode* valueP)
 //
 static int instanceFlatten(Flatten* fP, const char* entityId, const char* entityType, const char* attrName, CorNode* instP)
 {
-  CornusRecord rec;
+  ConcordRecord rec;
   recordInit(fP, &rec, entityId, entityType);
   rec.attr = attrName;
 
@@ -484,7 +484,7 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
   if (instP->type != CorObject)
   {
     rec.attrType = "Property";
-    rec.op       = CornusOpUpdated;
+    rec.op       = ConcordOpUpdated;
     valueSet(fP, &rec, instP);
     rec.key      = fnv1aInt(fnv1a(fnv1a(fnv1a(keyBase(fP), entityId), attrName), NULL), rec.receivedAt);
     return emit(fP, &rec);
@@ -507,7 +507,7 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
 
   if ((rec.deletedAt != 0) || isNullUri(valueP))
   {
-    rec.op  = CornusOpDeleted;
+    rec.op  = ConcordOpDeleted;
     rec.key = fnv1aInt(fnv1a(fnv1a(fnv1a(keyBase(fP), entityId), attrName), rec.datasetId), (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);
 
     changed(fP->cacheP, instKey, (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);   // a value given after the deletion is new
@@ -520,7 +520,7 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
   if ((rec.modifiedAt != 0) && (changed(fP->cacheP, instKey, rec.modifiedAt) == false))
     return 0;
 
-  rec.op = CornusOpUpdated;
+  rec.op = ConcordOpUpdated;
   if (valueP != NULL)
     valueSet(fP, &rec, valueP);
 
@@ -618,10 +618,10 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
   int64_t deletedAt = isoTimeParse(stringMember(entityP, "deletedAt"));
   if (deletedAt != 0)
   {
-    CornusRecord rec;
+    ConcordRecord rec;
 
     recordInit(fP, &rec, entityId, entityType);
-    rec.op         = CornusOpDeleted;
+    rec.op         = ConcordOpDeleted;
     rec.deletedAt  = deletedAt;
     rec.createdAt  = isoTimeParse(stringMember(entityP, "createdAt"));
     rec.modifiedAt = isoTimeParse(stringMember(entityP, "modifiedAt"));
@@ -666,7 +666,7 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
 //
 // An attribute deleted is notified with the metadata actionType "delete" (coraine); Orion does not name the
 // attribute, and the history from Orion has no attribute deletions. An entity deleted comes with the builtin
-// attribute alterationType "entityDelete", to the subscription cornus makes for deletions.
+// attribute alterationType "entityDelete", to the subscription concord makes for deletions.
 //
 static const char* builtinAttrV2V[] = { "alterationType", "dateCreated", "dateModified", "dateDeleted", "dateExpires", "servicePath", NULL };
 static const char* builtinMdV2V[]   = { "dateCreated", "dateModified", "dateDeleted", "actionType", "previousValue", "unitCode", NULL };
@@ -702,13 +702,13 @@ static const char* v2String(CorNode* containerP, const char* name)
 //
 static int attrFlattenV2(Flatten* fP, const char* entityId, const char* entityType, uint64_t entityKey, uint64_t cacheKey, const char* attrName, CorNode* attrP)
 {
-  CornusRecord rec;
+  ConcordRecord rec;
   recordInit(fP, &rec, entityId, entityType);
   rec.attr = attrName;
 
   if (attrP->type != CorObject)          // keyValues: the value itself
   {
-    rec.op  = CornusOpUpdated;
+    rec.op  = ConcordOpUpdated;
     valueSet(fP, &rec, attrP);
     rec.key = fnv1aInt(fnv1a(entityKey, attrName), rec.receivedAt);
     return emit(fP, &rec);
@@ -730,7 +730,7 @@ static int attrFlattenV2(Flatten* fP, const char* entityId, const char* entityTy
   {
     int64_t at = (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt;
 
-    rec.op        = CornusOpDeleted;
+    rec.op        = ConcordOpDeleted;
     rec.deletedAt = at;
     rec.key       = fnv1aInt(fnv1a(entityKey, attrName), at);
 
@@ -741,16 +741,16 @@ static int attrFlattenV2(Flatten* fP, const char* entityId, const char* entityTy
   if ((rec.modifiedAt != 0) && (changed(fP->cacheP, instKey, rec.modifiedAt) == false))
     return 0;
 
-  rec.op = CornusOpUpdated;
+  rec.op = ConcordOpUpdated;
   if (valueP != NULL)
     valueSet(fP, &rec, valueP);
 
   //
   // A Relationship's target(s) are an object, as NGSI-LD's are; geo:json is the geometry
   //
-  if ((rec.attrType != NULL) && (strcmp(rec.attrType, "Relationship") == 0) && ((rec.valueKind == CornusValueText) || (rec.valueKind == CornusValueJson)))
-    rec.valueKind = CornusValueObject;
-  else if ((rec.attrType != NULL) && (strcmp(rec.attrType, "geo:json") == 0) && (rec.valueKind == CornusValueJson))
+  if ((rec.attrType != NULL) && (strcmp(rec.attrType, "Relationship") == 0) && ((rec.valueKind == ConcordValueText) || (rec.valueKind == ConcordValueJson)))
+    rec.valueKind = ConcordValueObject;
+  else if ((rec.attrType != NULL) && (strcmp(rec.attrType, "geo:json") == 0) && (rec.valueKind == ConcordValueJson))
     rec.geometry = rec.valueJson;
 
   //
@@ -811,11 +811,11 @@ static int entityFlattenV2(Flatten* fP, CorNode* entityP)
   const char* alterationType = v2String(entityP, "alterationType");
   if ((alterationType != NULL) && (strcmp(alterationType, "entityDelete") == 0))
   {
-    CornusRecord rec;
+    ConcordRecord rec;
     int64_t      deletedAt = isoTimeParse(v2String(entityP, "dateDeleted"));
 
     recordInit(fP, &rec, entityId, entityType);
-    rec.op         = CornusOpDeleted;
+    rec.op         = ConcordOpDeleted;
     rec.deletedAt  = (deletedAt != 0) ? deletedAt : rec.receivedAt;
     rec.createdAt  = isoTimeParse(v2String(entityP, "dateCreated"));
     rec.modifiedAt = isoTimeParse(v2String(entityP, "dateModified"));
@@ -865,12 +865,12 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
 
   if (envP->kind == 'G')
   {
-    CornusRecord rec;
+    ConcordRecord rec;
 
     recordInit(&f, &rec, NULL, NULL);
     rec.source  = envP->source;
     rec.tenant  = (envP->tenant[0] != 0) ? envP->tenant : NULL;
-    rec.op      = CornusOpGap;
+    rec.op      = ConcordOpGap;
     rec.gapFrom = envP->gapFrom;
     rec.key     = fnv1aInt(fnv1aInt(fnv1a(fnv1a(0xcbf29ce484222325ULL, envP->source), envP->tenant), envP->gapFrom), envP->receivedAt);
 

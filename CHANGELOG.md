@@ -7,7 +7,7 @@ The changes of each release that a user would notice. The coming release's entri
 
 ### New
 
-- cornus: NGSI-LD history from any broker into data sinks. Subscriptions created and kept on the broker
+- concord: NGSI-LD history from any broker into data sinks. Subscriptions created and kept on the broker
   (everything, a list of entity types, or selections with `q`, `geoQ`, `watchedAttributes`); each notification
   journalled on disk before the broker gets its 200; flat records, one per attribute instance per change, with
   deletions and gap records; a cursor per sink.

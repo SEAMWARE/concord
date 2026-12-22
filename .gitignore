@@ -6,7 +6,7 @@ bin/
 !/changelog.d/
 *.so
 /sinks/
-/cornus
+/concord
 .flags
 docker/vendor/
 html/

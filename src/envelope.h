@@ -1,5 +1,5 @@
-#ifndef CORNUS_ENVELOPE_H_
-#define CORNUS_ENVELOPE_H_
+#ifndef CONCORD_ENVELOPE_H_
+#define CONCORD_ENVELOPE_H_
 
 //
 // FILE            envelope.h - what the journal keeps of a notification
@@ -19,7 +19,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// The notification body exactly as it came, behind a small binary header: the time cornus took it in, the
+// The notification body exactly as it came, behind a small binary header: the time concord took it in, the
 // tenant and the source (the broker). Keeping the body as it came, and making the records from it when a sink
 // reads it, means a mapping that changes (a fix, a new column) can be run again over the journal.
 //
@@ -68,4 +68,4 @@ extern int  envelopeEncode(char* buf, int64_t receivedAt, char kind, int64_t gap
 //
 extern int  envelopeDecode(const char* data, int dataLen, Envelope* envP);
 
-#endif  // CORNUS_ENVELOPE_H_
+#endif  // CONCORD_ENVELOPE_H_

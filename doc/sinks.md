@@ -1,9 +1,9 @@
 # Sinks
 
 A sink takes the records and keeps them somewhere. Sinks are plugins - `<name>.so` in `--pluginDir` - loaded by
-`--sinks`, comma-separated; each brings its own options (`cornus --sinks kafka -U` lists them).
+`--sinks`, comma-separated; each brings its own options (`concord --sinks kafka -U` lists them).
 
-Every sink reads cornus's journal from its own place: a slow or failed sink holds back no other. A sink moves on
+Every sink reads concord's journal from its own place: a slow or failed sink holds back no other. A sink moves on
 only when its `write` reports the batch durable; a batch that failed comes again, with the same records, after a
 wait that doubles from 1 s to 30 s. A sink added later starts with the oldest notification the journal still holds.
 
@@ -20,7 +20,7 @@ each change exactly once removes duplicates by it.
 
 Each record is a message:
 
-- **topic** - `--kafkaTopic` (`cornus.records`); with `--kafkaTopicPerType`, `<kafkaTopic>.<entity type>` (a gap
+- **topic** - `--kafkaTopic` (`concord.records`); with `--kafkaTopicPerType`, `<kafkaTopic>.<entity type>` (a gap
   record goes to `--kafkaTopic`). A character Kafka does not allow in a topic name becomes `_`.
 - **key** - the entity id, so that one entity's changes stay in one partition, in order; a gap record's key is the
   source.
@@ -31,8 +31,8 @@ acknowledged; `write` waits for that up to `--kafkaFlushTimeout`, and counts a b
 written. Its messages may still arrive later - then a retried batch puts them there twice.
 
 `--kafkaConfig` passes librdkafka properties, `name=value,name=value`: `security.protocol`, `sasl.mechanism`,
-`sasl.username`, `compression.type`, ... For a password, `CORNUS_KAFKACONFIG_FILE` reads them from a file
-([options](options.md)). librdkafka's own messages go to cornus's log.
+`sasl.username`, `compression.type`, ... For a password, `CONCORD_KAFKACONFIG_FILE` reads them from a file
+([options](options.md)). librdkafka's own messages go to concord's log.
 
 Read it with Spark Structured Streaming (`spark.readStream.format("kafka")`), Flink's Kafka source, or Snowflake's
 Kafka connector.
@@ -40,7 +40,7 @@ Kafka connector.
 ## parquet
 
 `--parquetDir` is a directory of the file system: a local disk, or a network or object store mounted as one (NFS,
-an S3 bucket through a FUSE mount). cornus does not write to S3 or HDFS through their own APIs.
+an S3 bucket through a FUSE mount). concord does not write to S3 or HDFS through their own APIs.
 
 A batch is written as one Parquet file (zstd) per day it covers - the day of `receivedAt`, UTC - in Hive's layout:
 
@@ -68,8 +68,8 @@ The columns are the [record](records.md)'s members, with the value in typed colu
 
 `date` is not a column in the files: it is the directory's, and readers that know Hive partitioning add it.
 
-    spark.read.parquet("/var/lib/cornus/parquet")
-    duckdb -c "SELECT * FROM read_parquet('/var/lib/cornus/parquet/*/*.parquet', hive_partitioning = true)"
+    spark.read.parquet("/var/lib/concord/parquet")
+    duckdb -c "SELECT * FROM read_parquet('/var/lib/concord/parquet/*/*.parquet', hive_partitioning = true)"
 
 A file has at most `--batchRecords` rows; how many it has depends on how many changes were waiting. A quiet broker
 makes small files. The sink is built on [DuckDB](https://duckdb.org)'s C library, and is built only where DuckDB is
@@ -78,7 +78,7 @@ makes small files. The sink is built on [DuckDB](https://duckdb.org)'s C library
 ## jsonl
 
 Each record is a JSON object on a line of its own, appended to `--jsonlFile`; a batch is written and fdatasync'd. For
-looking at what cornus makes of a broker, for tests, and for anything that reads JSON lines -
+looking at what concord makes of a broker, for tests, and for anything that reads JSON lines -
 `spark.read.json(...)`, `jq`, DuckDB's `read_json`.
 
 A write that fails part-way leaves the lines it wrote; the batch comes again whole, so those lines are in the file
@@ -86,5 +86,5 @@ twice, with the same keys.
 
 ## Writing one
 
-A sink is a shared library with one exported function, and needs none of cornus's libraries:
+A sink is a shared library with one exported function, and needs none of concord's libraries:
 [Writing a sink](writing-a-sink.md).

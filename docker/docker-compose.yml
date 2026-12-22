@@ -1,12 +1,12 @@
 #
-# cornus with a broker: coraine (any NGSI-LD broker will do), and cornus keeping the history as Parquet files and
-# JSON lines in the volume cornus-data.
+# concord with a broker: coraine (any NGSI-LD broker will do), and concord keeping the history as Parquet files and
+# JSON lines in the volume concord-data.
 #
 #   docker compose -f docker/docker-compose.yml up -d
 #   docker compose -f docker/docker-compose.yml --profile kafka up -d      (and Kafka, with the kafka sink too)
 #
-# CORNUS_IMAGE: the cornus image (default cornus:local - docker/vendor-libs.sh, then docker build); CORAINE_TAG: the
-# broker's. BROKER_PORT and CORNUS_PORT_HOST: the ports on the host (1026, 8668).
+# CONCORD_IMAGE: the concord image (default concord:local - docker/vendor-libs.sh, then docker build); CORAINE_TAG: the
+# broker's. BROKER_PORT and CONCORD_PORT_HOST: the ports on the host (1026, 8668).
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -20,20 +20,20 @@ services:
     ports:
       - "${BROKER_PORT:-1026}:1026"
 
-  cornus:
-    image: ${CORNUS_IMAGE:-cornus:local}
+  concord:
+    image: ${CONCORD_IMAGE:-concord:local}
     depends_on: [broker]
     environment:
-      CORNUS_BROKERURL: http://broker:1026
-      CORNUS_NOTIFYURL: http://cornus:8668
-      CORNUS_SINKS: ${CORNUS_SINKS:-parquet,jsonl}
-      CORNUS_PARQUETDIR: /var/lib/cornus/parquet
-      CORNUS_JSONLFILE: /var/lib/cornus/records.jsonl
-      CORNUS_KAFKABROKERS: kafka:9092
+      CONCORD_BROKERURL: http://broker:1026
+      CONCORD_NOTIFYURL: http://concord:8668
+      CONCORD_SINKS: ${CONCORD_SINKS:-parquet,jsonl}
+      CONCORD_PARQUETDIR: /var/lib/concord/parquet
+      CONCORD_JSONLFILE: /var/lib/concord/records.jsonl
+      CONCORD_KAFKABROKERS: kafka:9092
     volumes:
-      - cornus-data:/var/lib/cornus
+      - concord-data:/var/lib/concord
     ports:
-      - "${CORNUS_PORT_HOST:-8668}:8668"
+      - "${CONCORD_PORT_HOST:-8668}:8668"
     restart: unless-stopped
 
   kafka:
@@ -52,4 +52,4 @@ services:
 
 volumes:
   broker-data:
-  cornus-data:
+  concord-data:

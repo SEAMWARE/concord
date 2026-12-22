@@ -23,7 +23,7 @@
 //   topic    --kafkaTopic; with --kafkaTopicPerType, <kafkaTopic>.<entity type> (characters Kafka does not allow
 //            in a topic name become '_')
 //   key      the entity id - a partition keeps one entity's changes in order. A gap record: the source.
-//   value    the record as JSON (cornusRecordJson.c - the same as the jsonl sink's lines)
+//   value    the record as JSON (concordRecordJson.c - the same as the jsonl sink's lines)
 //
 #include <stdio.h>                       // snprintf
 #include <stdlib.h>                      // calloc, free
@@ -33,17 +33,17 @@
 
 #include "corArgs/CorArg.h"              // CorArg, CORARGS_END
 
-#include "CornusSink.h"                  // CornusSinkDriver, CornusRecord
-#include "cornusRecordJson.h"            // cornusRecordJson
+#include "ConcordSink.h"                  // ConcordSinkDriver, ConcordRecord
+#include "concordRecordJson.h"            // concordRecordJson
 
 
 
 typedef struct KafkaSink
 {
   char                   name[64];
-  const CornusSinkHost*  hostP;
+  const ConcordSinkHost*  hostP;
   rd_kafka_t*            rk;
-  CornusJsonBuf          buf;
+  ConcordJsonBuf          buf;
   int                    failures;        // delivery reports with an error, in the current batch
   char                   firstError[256];
 } KafkaSink;
@@ -60,7 +60,7 @@ static CorArg kafkaArgV[] =
 {
   CORARGS_SEPARATOR("The kafka sink"),
   { "--kafkaBrokers",      NULL, CorArgString,   (void*) &kafkaBrokers,      CorArgOpt, (void*) "localhost:9092", NULL,            NULL,          "the Kafka bootstrap servers" },
-  { "--kafkaTopic",        NULL, CorArgString,   (void*) &kafkaTopic,        CorArgOpt, (void*) "cornus.records", NULL,            NULL,          "the topic (the prefix, with --kafkaTopicPerType)" },
+  { "--kafkaTopic",        NULL, CorArgString,   (void*) &kafkaTopic,        CorArgOpt, (void*) "concord.records", NULL,            NULL,          "the topic (the prefix, with --kafkaTopicPerType)" },
   { "--kafkaTopicPerType", NULL, CorArgBool,     (void*) &kafkaTopicPerType, CorArgOpt, (void*) false,            (void*) false,   (void*) true,  "a topic per entity type: <kafkaTopic>.<type>" },
   { "--kafkaConfig",       NULL, CorArgString,   (void*) &kafkaConfig,       CorArgOpt, NULL,                     NULL,            NULL,          "more librdkafka properties, name=value,name=value (security.protocol, sasl.*, compression.type, ...)" },
   { "--kafkaFlushTimeout", NULL, CorArgDuration, (void*) &kafkaFlushTimeout, CorArgOpt, (void*) 60,               (void*) 1,       (void*) 3600,  "how long a batch may wait for its delivery reports before it counts as not written" },
@@ -101,7 +101,7 @@ static void deliveryReport(rd_kafka_t* rk, const rd_kafka_message_t* msgP, void*
 
 // -----------------------------------------------------------------------------
 //
-// librdkafkaLog - librdkafka's own messages into cornus's log, not to stderr. Its levels are syslog's: 0-3 errors,
+// librdkafkaLog - librdkafka's own messages into concord's log, not to stderr. Its levels are syslog's: 0-3 errors,
 // 4 warnings, 5-6 information, 7 debug.
 //
 static void librdkafkaLog(const rd_kafka_t* rk, int level, const char* fac, const char* buf)
@@ -141,7 +141,7 @@ static bool confSet(KafkaSink* sP, rd_kafka_conf_t* confP, const char* name, con
 //
 // kafkaInit -
 //
-static void* kafkaInit(const char* name, const CornusSinkHost* hostP)
+static void* kafkaInit(const char* name, const ConcordSinkHost* hostP)
 {
   KafkaSink* sP = calloc(1, sizeof(KafkaSink));
   char       msg[1200];
@@ -149,7 +149,7 @@ static void* kafkaInit(const char* name, const CornusSinkHost* hostP)
 
   snprintf(sP->name, sizeof(sP->name), "%s", name);
   sP->hostP = hostP;
-  cornusJsonBufInit(&sP->buf);
+  concordJsonBufInit(&sP->buf);
 
   rd_kafka_conf_t* confP = rd_kafka_conf_new();
 
@@ -214,7 +214,7 @@ static void* kafkaInit(const char* name, const CornusSinkHost* hostP)
 //
 // topicName - the record's topic into buf
 //
-static const char* topicName(const CornusRecord* recP, char* buf, int bufLen)
+static const char* topicName(const ConcordRecord* recP, char* buf, int bufLen)
 {
   if ((kafkaTopicPerType == false) || (recP->entityType == NULL))
     return kafkaTopic;
@@ -246,7 +246,7 @@ static const char* topicName(const CornusRecord* recP, char* buf, int bufLen)
 //
 // kafkaWrite -
 //
-static int kafkaWrite(void* sinkP, const CornusRecord* recordV, int records)
+static int kafkaWrite(void* sinkP, const ConcordRecord* recordV, int records)
 {
   KafkaSink* sP = (KafkaSink*) sinkP;
   char       msg[700];
@@ -257,11 +257,11 @@ static int kafkaWrite(void* sinkP, const CornusRecord* recordV, int records)
 
   for (int ix = 0; ix < records; ix++)
   {
-    const CornusRecord* recP = &recordV[ix];
+    const ConcordRecord* recP = &recordV[ix];
     const char*         key  = (recP->entityId != NULL) ? recP->entityId : recP->source;
 
     sP->buf.len = 0;
-    cornusRecordJson(&sP->buf, recP);
+    concordRecordJson(&sP->buf, recP);
 
     while (1)
     {
@@ -324,7 +324,7 @@ static void kafkaClose(void* sinkP)
   rd_kafka_flush(sP->rk, kafkaFlushTimeout * 1000);
   rd_kafka_destroy(sP->rk);
 
-  cornusJsonBufRelease(&sP->buf);
+  concordJsonBufRelease(&sP->buf);
   free(sP);
 }
 
@@ -332,13 +332,13 @@ static void kafkaClose(void* sinkP)
 
 // -----------------------------------------------------------------------------
 //
-// sinkRegister - the one symbol cornus looks for
+// sinkRegister - the one symbol concord looks for
 //
-__attribute__((visibility("default"))) int sinkRegister(CornusSinkDriver* driverP)
+__attribute__((visibility("default"))) int sinkRegister(ConcordSinkDriver* driverP)
 {
   driverP->alias      = "kafka";
   driverP->version    = "0.1.0";
-  driverP->abiVersion = CORNUS_SINK_ABI_VERSION;
+  driverP->abiVersion = CONCORD_SINK_ABI_VERSION;
   driverP->args       = kafkaArgV;
   driverP->init       = kafkaInit;
   driverP->write      = kafkaWrite;

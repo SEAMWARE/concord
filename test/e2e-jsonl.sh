@@ -1,15 +1,15 @@
 #!/bin/bash
 #
-# FILE            e2e-jsonl.sh - cornus against a throwaway coraine, into the jsonl sink
+# FILE            e2e-jsonl.sh - concord against a throwaway coraine, into the jsonl sink
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
 #
-# Starts coraine (ramDB, nothing kept) and cornus, makes changes, and prints the records cornus wrote. Stops both.
+# Starts coraine (ramDB, nothing kept) and concord, makes changes, and prints the records concord wrote. Stops both.
 #
 #   test/e2e-jsonl.sh <workDir>      (default: a new directory under /tmp)
 #
-# Ports: BROKER_PORT (1036) and CORNUS_PORT_E2E (8668).
+# Ports: BROKER_PORT (1036) and CONCORD_PORT_E2E (8668).
 #
 set -u
 
@@ -22,7 +22,7 @@ brokerBin=""
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
 brokerPort=${BROKER_PORT:-1036}
-cornusPort=${CORNUS_PORT_E2E:-8668}
+concordPort=${CONCORD_PORT_E2E:-8668}
 url=http://localhost:$brokerPort/ngsi-ld/v1
 
 \rm -rf "$work/journal" "$work/records.jsonl"
@@ -34,12 +34,12 @@ brokerPid=$!
 
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 
-"$here/cornus" --brokerUrl http://localhost:$brokerPort --port $cornusPort --notifyUrl http://localhost:$cornusPort \
+"$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/records.jsonl" \
-               --logDir "$work" --checkInterval 2 > "$work/cornus.out" 2>&1 &
-cornusPid=$!
+               --logDir "$work" --checkInterval 2 > "$work/concord.out" 2>&1 &
+concordPid=$!
 
-for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$cornusPort/health && break; sleep 0.1; done
+for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
 sleep 0.5
 
 post()   { curl -s -o /dev/null -w "$1 %{http_code}\n" -X "$2" "$url$3" -H 'Content-Type: application/json' ${4:+-d "$4"}; }
@@ -53,7 +53,7 @@ sleep 0.3
 post "delete E1          " DELETE /entities/urn:ngsi-ld:Machine:M1
 sleep 1.5
 
-kill $cornusPid;  wait $cornusPid 2>/dev/null
+kill $concordPid;  wait $concordPid 2>/dev/null
 kill $brokerPid;  wait $brokerPid 2>/dev/null
 
 echo "--- records ($work/records.jsonl)"

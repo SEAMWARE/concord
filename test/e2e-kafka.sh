@@ -5,8 +5,8 @@
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
 #
-# Needs a Kafka on localhost:9092 in the docker container KAFKA_CONTAINER (default cornus-kafka):
-#   docker run -d --name cornus-kafka -p 9092:9092 apache/kafka:latest
+# Needs a Kafka on localhost:9092 in the docker container KAFKA_CONTAINER (default concord-kafka):
+#   docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
 #
 #   1  a create: four messages, keyed by the entity id
 #   2  an update: one message more
@@ -27,9 +27,9 @@ brokerBin=""
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
 brokerPort=${BROKER_PORT:-1036}
-cornusPort=${CORNUS_PORT_E2E:-8668}
-kc=${KAFKA_CONTAINER:-cornus-kafka}
-topic=cornus.e2e.$$
+concordPort=${CONCORD_PORT_E2E:-8668}
+kc=${KAFKA_CONTAINER:-concord-kafka}
+topic=concord.e2e.$$
 url=http://localhost:$brokerPort/ngsi-ld/v1
 failures=0
 
@@ -53,11 +53,11 @@ mkdir -p "$work"; brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$bro
 brokerPid=$!
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 
-"$here/cornus" --brokerUrl http://localhost:$brokerPort --port $cornusPort --notifyUrl http://localhost:$cornusPort \
+"$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                --journalDir "$work/journal" --sinks kafka --pluginDir "$here/sinks" --kafkaTopic $topic \
-               --kafkaFlushTimeout 5 --logDir "$work/log" > "$work/cornus.out" 2>&1 &
-cornusPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$cornusPort/health && break; sleep 0.1; done
+               --kafkaFlushTimeout 5 --logDir "$work/log" > "$work/concord.out" 2>&1 &
+concordPid=$!
+for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
 sleep 0.5
 
 E=urn:ngsi-ld:Machine:M1
@@ -80,9 +80,9 @@ n=$(count)
 check "3 Kafka back: the eight records" "$(keys)" 8
 check "3 the values 22, 23, 24"        "$(command grep -o '"value":2[234]' "$work/messages" | sort -u | tr '\n' ' ')" '"value":22 "value":23 "value":24 '
 echo "        ($((n - 8)) message(s) twice, same key)"
-check "3 a failed write was logged"    "$(command grep -q 'not written\|not delivered\|flush' "$work/log/cornus.log" && echo yes || echo no)" yes
+check "3 a failed write was logged"    "$(command grep -q 'not written\|not delivered\|flush' "$work/log/concord.log" && echo yes || echo no)" yes
 
-kill $cornusPid; wait $cornusPid 2>/dev/null
+kill $concordPid; wait $concordPid 2>/dev/null
 kill $brokerPid; wait $brokerPid 2>/dev/null
 docker exec $kc /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic $topic > /dev/null 2>&1
 

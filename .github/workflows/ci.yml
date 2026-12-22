@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: cornus
+          path: concord
 
       - name: Packages
         run: |
@@ -49,7 +49,7 @@ jobs:
           sudo cp /tmp/duckdb/duckdb /usr/local/bin/
           sudo ldconfig
 
-      - name: The cor-libs (main), beside cornus
+      - name: The cor-libs (main), beside concord
         run: |
           for lib in $COR_LIBS_LIST; do
             git clone --depth 1 "https://github.com/SEAMWARE-cor/$lib.git"
@@ -58,34 +58,34 @@ jobs:
           done
 
       - name: Build
-        run: make -C cornus -j"$(nproc)"
+        run: make -C concord -j"$(nproc)"
 
       - name: Build as C17
-        run: make -C cornus c17
+        run: make -C concord c17
 
       - name: The option tables of doc/options.md are the source's
-        run: cornus/tools/optionsTable.py --check
+        run: concord/tools/optionsTable.py --check
 
       - name: changelog.d entries well-formed
-        run: cd cornus && tools/changelog.sh --check
+        run: cd concord && tools/changelog.sh --check
 
       - name: Docs (mkdocs, warnings fail, as on Read the Docs)
         run: |
-          pip install -r cornus/doc/requirements.txt
-          cd cornus && mkdocs build --strict
+          pip install -r concord/doc/requirements.txt
+          cd concord && mkdocs build --strict
 
       - name: Kafka, for the kafka test
         run: |
-          docker run -d --name cornus-kafka -p 9092:9092 apache/kafka:latest
+          docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
           for i in $(seq 1 60); do
-            docker exec cornus-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break
+            docker exec concord-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break
             sleep 1
           done
 
       - name: e2e tests (coraine from its release image)
         run: |
           docker pull -q "$CORAINE_IMAGE"
-          PATH="$PWD/cornus/.github/scripts:$PATH" cornus/test/run.sh "$RUNNER_TEMP/e2e"
+          PATH="$PWD/concord/.github/scripts:$PATH" concord/test/run.sh "$RUNNER_TEMP/e2e"
 
       - name: The tests' files, on failure
         if: failure()
@@ -102,15 +102,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: cornus
+          path: concord
 
       - name: The cor-libs (main), staged as docker/vendor-libs.sh stages them
         run: |
           for lib in $COR_LIBS_LIST; do git clone --depth 1 "https://github.com/SEAMWARE-cor/$lib.git"; done
-          BASE=$PWD cornus/docker/vendor-libs.sh
+          BASE=$PWD concord/docker/vendor-libs.sh
 
       - name: docker build
         run: |
-          cd cornus
-          docker build -f docker/Dockerfile --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) -t cornus:ci .
-          docker run --rm cornus:ci --version
+          cd concord
+          docker build -f docker/Dockerfile --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) -t concord:ci .
+          docker run --rm concord:ci --version

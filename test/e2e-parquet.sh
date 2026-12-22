@@ -20,7 +20,7 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
 brokerPort=${BROKER_PORT:-1036}
-cornusPort=${CORNUS_PORT_E2E:-8668}
+concordPort=${CONCORD_PORT_E2E:-8668}
 url=http://localhost:$brokerPort/ngsi-ld/v1
 records=$work/records.jsonl
 pdir=$work/parquet
@@ -47,11 +47,11 @@ parquetKeys() { q "SELECT key FROM $pq ORDER BY key" | sort; }
 brokerPid=$!
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 
-"$here/cornus" --brokerUrl http://localhost:$brokerPort --port $cornusPort --notifyUrl http://localhost:$cornusPort \
+"$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                --journalDir "$work/journal" --sinks jsonl,parquet --pluginDir "$here/sinks" --jsonlFile "$records" \
-               --parquetDir "$pdir" --parquetFailWhile "$failFile" --logDir "$work/log" > "$work/cornus.out" 2>&1 &
-cornusPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$cornusPort/health && break; sleep 0.1; done
+               --parquetDir "$pdir" --parquetFailWhile "$failFile" --logDir "$work/log" > "$work/concord.out" 2>&1 &
+concordPid=$!
+for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
 sleep 0.5
 
 E=urn:ngsi-ld:Machine:M1
@@ -81,14 +81,14 @@ sleep 6
 check "2 jsonl went on: eleven records" "$(wc -l < "$records" | tr -d ' ')" 11
 check "2 parquet back: the same keys"  "$(parquetKeys | tr '\n' ' ')" "$(jsonlKeys | tr '\n' ' ')"
 check "2 none twice"                   "$(q "SELECT count(*) - count(DISTINCT key) FROM $pq")" 0
-check "2 the failures were logged"     "$(command grep -q 'parquetFailWhile' "$work/log/cornus.log" && echo yes || echo no)" yes
+check "2 the failures were logged"     "$(command grep -q 'parquetFailWhile' "$work/log/concord.log" && echo yes || echo no)" yes
 
 iso=$(tail -1 "$records" | python3 -c 'import sys, json; print(json.load(sys.stdin)["modifiedAt"])')
 key=$(tail -1 "$records" | python3 -c 'import sys, json; print(json.load(sys.stdin)["key"])')
 check "3 a timestamp with time zone"   "$(q "SELECT typeof(modifiedAt) FROM $pq LIMIT 1")" "TIMESTAMP WITH TIME ZONE"
 check "3 the same instant as jsonl"    "$(q "SELECT strftime(modifiedAt, '%Y-%m-%dT%H:%M:%S.%fZ') FROM $pq WHERE key = '$key'")" "$iso"
 
-kill $cornusPid; wait $cornusPid 2>/dev/null
+kill $concordPid; wait $concordPid 2>/dev/null
 kill $brokerPid; wait $brokerPid 2>/dev/null
 
 [ $failures = 0 ] && echo "e2e-parquet: all OK" || echo "e2e-parquet: $failures FAILED"
