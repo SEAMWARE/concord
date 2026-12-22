@@ -39,6 +39,9 @@ Kafka connector.
 
 ## parquet
 
+`--parquetDir` is a directory of the file system: a local disk, or a network or object store mounted as one (NFS,
+an S3 bucket through a FUSE mount). cornus does not write to S3 or HDFS through their own APIs.
+
 A batch is written as one Parquet file (zstd) per day it covers - the day of `receivedAt`, UTC - in Hive's layout:
 
     <parquetDir>/date=2026-12-21/part-<key of the batch's first record>.parquet

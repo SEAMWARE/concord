@@ -10,10 +10,24 @@ cornus needs two network paths:
   Kubernetes, a proxy's address - not `localhost`.
 
 One cornus per broker: two cornus instances on one broker need different `--source` names (the subscription ids are
-made of it), and each keeps its own history.
+made of it), and each keeps its own history - their records have different keys, so a sink does not take one's as
+the other's duplicates.
 
 The journal (`--journalDir`) must be on a disk that survives a restart - a volume in a container - and is cornus's
-only state, with the `alive` file and the sinks' cursors in the same directory.
+only state, with the `alive` file and the sinks' cursors in the same directory. One journal, one cornus: a cornus
+holds a lock on `<journalDir>/lock` while it runs, and a second one started on the same directory exits, saying so.
+
+## Availability
+
+One cornus is one process, with no standby and no replica. While it is down, the broker's notifications to it fail;
+when it is back, the time it was down is a [gap](guarantees.md#gaps) in every sink. A cornus that does not come
+back writes no gap: nothing in the history says that it stopped, so watch it - `GET /health`, or the broker's
+subscriptions (`status`, `timesFailed`, `lastFailure`).
+
+To run it elsewhere when its host fails, start it there with the same `--source` and the same journal directory - a
+volume that moves with it, as a Kubernetes StatefulSet of one replica does. It takes up its subscriptions and its
+sinks' cursors, and the outage is a gap. The lock keeps two from running on one journal; a network file system
+must support `flock` (NFSv4 does).
 
 ## Starting and stopping
 
@@ -87,6 +101,8 @@ says when that changes. The time it was stopped is a gap.
 
 ## Security
 
-cornus has no authentication on its port: anything that can reach it can post notifications into the history. Keep
-the port on a network only the broker reaches, or behind a proxy that checks the caller. It speaks HTTP; TLS belongs
+cornus runs in the broker's trust domain. It has no authentication on its port: anything that can reach it can post
+notifications into the history. Keep the port on a network only the broker reaches, or behind a proxy that checks
+the caller. Toward the broker it sends no credentials: a broker that requires them, or a proxy in front of one, does
+not accept its subscriptions. It speaks HTTP; TLS belongs
 to a proxy in front. See [SECURITY.md](https://github.com/SEAMWARE/cornus/blob/main/SECURITY.md).

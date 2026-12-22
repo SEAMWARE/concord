@@ -11,7 +11,9 @@ by cornus.
 | `--selectionFile selections.json` | the file's: a JSON array, one subscription per element |
 
 `type "*"` is the EntitySelector's "all entities" (TS 104-175); it implies local scope - the broker's own entities,
-not those of the sources registered with it.
+not those of the sources registered with it. That is what a history needs: in a federation, each broker's history is
+taken from that broker, by a cornus subscribed to it, and a change reached through a registration would otherwise
+be recorded twice.
 
 ## The selection file
 

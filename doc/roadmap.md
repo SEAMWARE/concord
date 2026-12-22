@@ -16,6 +16,11 @@ Snowflake, Flink.
 - **Fewer, larger Parquet files** - a compaction of a day's files when the day is over.
 - **Other brokers in the tests** - the e2e tests against Scorpio, Stellio and Orion-LD as well as coraine.
 - **Metrics** - Prometheus `GET /metrics`: notifications taken, refused, records per sink, backlog, gaps.
+- **Credentials** - a token (or OAuth2 client credentials) toward the broker, for its subscriptions and the gap
+  filling, so that both see what that identity may see; and a secret the broker sends with each notification
+  (`endpoint.receiverInfo`, TS 104-175), checked by cornus.
+- **More than one instance** - a cornus that takes over from another without a shared disk, or two that take the same
+  notifications with the same keys. The design is open.
 
 ## Then
 
