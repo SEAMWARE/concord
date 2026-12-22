@@ -7,9 +7,9 @@
 > `CORNUS_*` variables and the sink interface's names will change with it.
 
 **cornus keeps the history of an NGSI-LD broker.** It subscribes to the broker through the standard NGSI-LD API,
-takes every change the broker notifies, and delivers it as flat records - one per attribute instance per change -
-to data sinks: Kafka, Parquet files, JSON lines. Spark, Flink, Snowflake, DuckDB, a GIS or a data lake read the
-history from there.
+takes every change the broker notifies, and delivers it as flat records - one per attribute that changed; an
+unchanged attribute writes nothing - to data sinks: Kafka topics, Parquet files, JSON lines. The sinks are where the
+history is stored; Spark, Flink, Snowflake, DuckDB, a GIS or a data lake read it from there.
 
 - **Any NGSI-LD broker.** cornus needs nothing from a broker beyond NGSI-LD subscriptions (TS 104-175); what it
   relies on is listed in [Brokers](brokers.md).

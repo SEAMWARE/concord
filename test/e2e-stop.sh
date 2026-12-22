@@ -15,6 +15,7 @@
 #      closes (reset by the kernel: never read), are not in the history - the broker counts them failed, the restart's
 #      gap covers them.
 #   2  every notification answered 200 is in the history after a restart
+#   3  a second cornus on the same journal directory does not start, and the first goes on
 #
 #   test/e2e-stop.sh <workDir>
 #
@@ -25,7 +26,7 @@ work=${1:-$(mktemp -d)}
 port=${CORNUS_PORT_E2E:-8668}
 failures=0
 
-\rm -rf "$work"; mkdir -p "$work/log1" "$work/log2"
+\rm -rf "$work"; mkdir -p "$work/log1" "$work/log2" "$work/log3"
 
 ok()     { echo "OK      $1"; }
 failed() { echo "FAILED  $1"; failures=$((failures + 1)); }
@@ -75,6 +76,21 @@ kept=$(comm -12 <(command grep -v ' 200 0$' "$work/answers" | cut -d' ' -f1 | so
 missing=$(comm -23 <(command grep ' 200 0$' "$work/answers" | cut -d' ' -f1 | sort) "$work/history" | wc -l | tr -d ' ')
 check "1 nothing in the history without its 200" "$kept" 0
 check "2 every 200 in the history"               "$missing" 0
+
+#
+# 3  one journal, one cornus
+#
+start log1 ""
+first=$pid
+"$here/cornus" --brokerUrl http://localhost:1 --port $((port + 1)) --journalDir "$work/journal" --sinks jsonl \
+               --pluginDir "$here/sinks" --jsonlFile "$work/records2.jsonl" --logDir "$work/log3" > "$work/log3.out" 2>&1 &
+second=$!
+sleep 2
+if kill -0 $second 2>/dev/null; then secondState=running; kill -TERM $second; wait $second 2>/dev/null; else secondState=exited; fi
+check "3 a second cornus on the journal: it does not start" "$secondState" exited
+check "3 it says why"         "$(command grep -c 'in use by another cornus' "$work/log3/cornus.log" 2>/dev/null)" 1
+check "3 the first goes on"   "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:$port/health)" 200
+kill -TERM $first; wait $first 2>/dev/null
 
 [ $failures = 0 ] && echo "e2e-stop: all OK" || echo "e2e-stop: $failures FAILED"
 exit $failures

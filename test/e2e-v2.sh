@@ -27,7 +27,7 @@
 #   test/e2e-v2.sh <workDir> coraine|orion
 #
 # coraine: on the PATH, run as a copy on port 1036 with --apiPlugins ngsiv2 (exit 77, skipped, for a coraine without it). Orion: fiware/orion and mongo:8.2 in
-# Docker (the containers cornus-e2e-orion and cornus-e2e-mongo), Orion on port 41036; it reaches cornus through
+# Docker (the containers cornus-e2e-orion and cornus-e2e-mongo), Orion on port 21036 (below the ephemeral range, 32768-60999, where an outgoing connection may hold a port); it reaches cornus through
 # host.docker.internal.
 #
 set -u
@@ -54,7 +54,7 @@ J=(-H 'Content-Type: application/json')
 # The broker
 #
 if [ "$brokerKind" = orion ]; then
-  brokerPort=41036
+  brokerPort=21036
   notifyHost=host.docker.internal
   docker rm -f cornus-e2e-orion cornus-e2e-mongo > /dev/null 2>&1
   docker network create cornus-e2e > /dev/null 2>&1

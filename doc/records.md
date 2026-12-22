@@ -1,7 +1,9 @@
 # The record
 
-cornus turns each notification into **records: one per attribute instance per change.** An attribute with several
-instances (datasetIds) gives a record per instance that changed.
+cornus turns each notification into **records: one per attribute instance that changed.** An attribute that did not
+change writes nothing: a sensor whose temperature changes every second, beside a location, a name and a firmware
+version that do not, gives one record a second - the temperature's. An attribute with several instances (datasetIds)
+gives a record per instance that changed.
 
 A notification carries every attribute of the entity, changed or not. cornus keeps, per sink, the `modifiedAt` of
 each attribute instance it has written, and makes a record only for an instance whose `modifiedAt` moved; a create
