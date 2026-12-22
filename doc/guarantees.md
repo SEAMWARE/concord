@@ -44,6 +44,12 @@ after a notification failed, a broker sends none for the endpoint's cooldown (`-
 each subscription; a broker's own default may be much longer). A broker that does not answer concord's checks makes
 no gap: that says nothing about its subscriptions, and a broker that is down changes nothing.
 
+What concord cannot see, and writes no gap for: a change the broker never tried to notify. With several broker
+instances behind a load balancer, a subscription made through one instance reaches the others after a short time;
+a change made on another instance in that time is not notified and not counted as a failure. The same holds for any
+broker that does not notify a change it should have. A broker that keeps history (the temporal API) holds such
+changes.
+
 After a gap the next notification of each entity gives a record for every attribute: nothing is known to be
 unchanged. The attributes that did not change come with the key of their earlier record.
 
