@@ -45,6 +45,7 @@
 #include "receiver.h"                    // receiverStart, receiverStop, nowNs
 #include "sinks.h"                       // sinksLoad, sinksStart, sinksStop
 #include "subs.h"                        // subsStart, subsStop
+#include "filler.h"                      // fillerStart, fillerStop
 
 
 
@@ -68,6 +69,8 @@ static CorArg optionV[] =
   { "--checkInterval",   NULL,    CorArgDuration, _vp &concord.checkInterval,   CorArgOpt, _vp 30,               _vp 1,    _vp 86400,     "how often the subscriptions are read back (seconds, or ISO 8601: PT1M)" },
   { "--cooldown",        NULL,    CorArgInt,      _vp &concord.cooldownMs,      CorArgOpt, _vp 1000,             _vp 1,    _vp 3600000,   "the subscriptions' endpoint.cooldown (ms): after a failed notification the broker sends none for this long - the changes of that time are lost to the history (a gap)" },
   { "--subscriptionTtl", NULL,    CorArgDuration, _vp &concord.subscriptionTtl, CorArgOpt, _vp 86400,            _vp 60,   _vp 31536000,  "the subscriptions' lifetime (expiresAt), renewed while concord runs" },
+  { "--noGapFill",       NULL,    CorArgBool,     _vp &concord.noGapFill,       CorArgOpt, _vp false,            _vp false, _vp true,  "fill no gap from the broker's history (its temporal API)" },
+  { "--gapMargin",       NULL,    CorArgInt,      _vp &concord.gapMarginMs,     CorArgOpt, _vp 1000,             _vp 0,    _vp 3600000,   "a gap's fill asks the broker for this much more on each side (ms): concord's clock times a gap, the broker's the changes" },
 
   CORARGS_SEPARATOR("Notifications"),
   { "--port",            "-p",    CorArgInt,      _vp &concord.port,            CorArgOpt, _vp 8668,             _vp 1,    _vp 65535,     "the port the notifications come in on" },
@@ -85,6 +88,7 @@ static CorArg optionV[] =
 
   CORARGS_SEPARATOR("Logging"),
   { "--testJournalDelay", NULL,   CorArgInt,      _vp &concord.testJournalDelayMs, CorArgHid, _vp 0,           _vp 0,    _vp 10000,     "tests: each journal write waits this long first (ms)" },
+  { "--testFillDelay",   NULL,    CorArgInt,      _vp &concord.testFillDelayMs, CorArgHid, _vp 0,              _vp 0,    _vp 60000,     "tests: each gap's fill waits this long first (ms)" },
   { "--logDir",          NULL,    CorArgString,   _vp &concord.logDir,          CorArgOpt, _vp "/tmp",           NULL,     NULL,          "the log file's directory" },
   { "--logToScreen",     "-fg",   CorArgBool,     _vp &concord.logToScreen,     CorArgOpt, _vp false,            _vp false, _vp true,     "log to stdout as well" },
   { "--traceLevels",     NULL,    CorArgString,   _vp &concord.traceLevels,     CorArgOpt, _vp "",               NULL,     NULL,          "trace levels (debug build): 10 the receiver, 20 the sinks, 30 the subscriptions" },
@@ -190,6 +194,16 @@ int main(int argC, char* argV[])
     return 1;
   }
 
+  if (fillerStart() == false)
+  {
+    concord.stopping = true;
+    subsStop();
+    receiverStop();
+    sinksStop();
+    journalClose();
+    return 1;
+  }
+
   int sig;
   sigwait(&sigs, &sig);
 
@@ -197,6 +211,7 @@ int main(int argC, char* argV[])
   concord.stopping = true;
 
   subsStop();
+  fillerStop();
   receiverStop();
   sinksStop();
   journalClose();

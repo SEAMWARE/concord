@@ -21,9 +21,9 @@ each change exactly once removes duplicates by it.
 Each record is a message:
 
 - **topic** - `--kafkaTopic` (`concord.records`); with `--kafkaTopicPerType`, `<kafkaTopic>.<entity type>` (a gap
-  record goes to `--kafkaTopic`). A character Kafka does not allow in a topic name becomes `_`.
-- **key** - the entity id, so that one entity's changes stay in one partition, in order; a gap record's key is the
-  source.
+  and a gapFilled record go to `--kafkaTopic`). A character Kafka does not allow in a topic name becomes `_`.
+- **key** - the entity id, so that one entity's changes stay in one partition, in order; a gap and a gapFilled
+  record's key is the source.
 - **value** - the record as JSON, the same as the jsonl sink's line.
 
 The producer is librdkafka's idempotent producer with `acks=all`. A batch is written when every message has been

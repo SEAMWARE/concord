@@ -51,7 +51,6 @@
 #include <stdio.h>                       // snprintf, fopen
 #include <stdlib.h>                      // malloc, free
 #include <string.h>                      // strcmp, strdup, strtok_r
-#include <strings.h>                     // strcasecmp
 #include <unistd.h>                      // usleep, gethostname
 #include <pthread.h>                     // pthread_t
 
@@ -70,12 +69,11 @@
 #include "corTree/corTreeClone.h"        // corTreeClone
 #include "corTree/corTreeLookup.h"       // corTreeLookup
 #include "corRest/CorRestVerb.h"         // CorRestVerb
-#include "corRest/CorRestKeyValue.h"     // CorRestKeyValue
-#include "corRest/corRestClient.h"       // corRestClientMulti*
 
 #include "concord.h"                      // concord
+#include "broker.h"                      // BrokerAnswer, brokerRequest
 #include "isoTime.h"                     // isoTimeRender, isoTimeParse
-#include "receiver.h"                    // receiverGap, nowNs
+#include "receiver.h"                    // nowNs
 #include "subs.h"                        // Own interface
 
 
@@ -103,6 +101,7 @@ static int         tenants    = 0;
 static int64_t     lastGoodV[TENANTS_MAX];      // per tenant: the last check that found every subscription in place
 static int64_t     gapOpenV[TENANTS_MAX];       // per tenant: the start of the open gap; 0: none
 static pthread_mutex_t gapMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t selectionMutex = PTHREAD_MUTEX_INITIALIZER;   // a selection's json, replaced by the checker (typeFallback)
 static char        notifyUri[1024];
 static char        notifyUriV2[1100];
 static char*       v2IdV[TENANTS_MAX][SELECTIONS_MAX][2];   // NGSIv2: the broker's ids of each selection's two subscriptions
@@ -110,138 +109,6 @@ static char        lastFailureV[TENANTS_MAX][SELECTIONS_MAX][2][48];   // each s
 static int64_t     startedAt;
 static pthread_t   checkTid;
 static bool        checkStarted = false;
-
-
-
-// -----------------------------------------------------------------------------
-//
-// BrokerAnswer -
-//
-typedef struct BrokerAnswer
-{
-  int       status;               // 0: no answer
-  CorNode*  body;                 // parsed, in allocP; NULL if none or not JSON
-  char*     text;
-  char*     location;             // the Location header, in allocP; NULL if none
-} BrokerAnswer;
-
-
-
-// -----------------------------------------------------------------------------
-//
-// brokerRequest - one request to the broker's NGSI-LD API
-//
-static bool brokerRequest(CorAlloc* allocP, bool v2, CorRestVerb verb, const char* path, const char* tenant, const char* body, BrokerAnswer* answerP)
-{
-  CorRestKeyValue headers[5];
-  int             headerCount = 0;
-  char*           link        = NULL;
-
-  answerP->status = 0;
-  answerP->body   = NULL;
-  answerP->text     = NULL;
-  answerP->location = NULL;
-
-  int   urlLen = strlen(concord.brokerUrl) + strlen(path) + 32;
-  char* url    = corAlloc(allocP, urlLen);
-  snprintf(url, urlLen, "%s%s%s", concord.brokerUrl, (v2 == true) ? "/v2" : "/ngsi-ld/v1", path);
-
-  headers[headerCount].key   = (char*) "Accept";
-  headers[headerCount].value = (char*) "application/json";
-  ++headerCount;
-
-  if (body != NULL)
-  {
-    headers[headerCount].key   = (char*) "Content-Type";
-    headers[headerCount].value = (char*) "application/json";
-    ++headerCount;
-  }
-
-  if ((tenant != NULL) && (tenant[0] != 0))
-  {
-    headers[headerCount].key   = (char*) ((v2 == true) ? "Fiware-Service" : "NGSILD-Tenant");
-    headers[headerCount].value = (char*) tenant;
-    ++headerCount;
-  }
-
-  //
-  // NGSIv2: the subscriptions are made for every service path ("/#"), and found again with it (a list is narrowed to
-  // the subscriptions of exactly the service path asked for). Not on a PATCH, which refuses the wildcard (Orion), nor
-  // on a request by id, where the id alone names the subscription.
-  //
-  if ((v2 == true) && ((verb == CorVerbPost) || (strncmp(path, "/subscriptions?", sizeof("/subscriptions?") - 1) == 0)))
-  {
-    headers[headerCount].key   = (char*) "Fiware-ServicePath";
-    headers[headerCount].value = (char*) "/#";
-    ++headerCount;
-  }
-
-  //
-  // The types and attributes of the selections are short names under --jsonldContext: the broker expands them with it
-  //
-  if ((v2 == false) && (concord.jsonldContext != NULL) && (concord.jsonldContext[0] != 0))
-  {
-    int linkLen = strlen(concord.jsonldContext) + 100;
-    link        = corAlloc(allocP, linkLen);
-    snprintf(link, linkLen, "<%s>; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\"", concord.jsonldContext);
-
-    headers[headerCount].key   = (char*) "Link";
-    headers[headerCount].value = link;
-    ++headerCount;
-  }
-
-  CorRestClientMulti* multiP = corRestClientMultiCreate(1);
-  if (multiP == NULL)
-    return false;
-
-  corRestClientMultiMaxResponse(multiP, 16 * 1024 * 1024);
-
-  if (corRestClientMultiAdd(multiP, verb, url, headers, headerCount, body, (body != NULL) ? strlen(body) : 0, NULL, NULL) < 0)
-  {
-    COR_E("the broker URL %s could not be used", url);
-    corRestClientMultiDestroy(multiP);
-    return false;
-  }
-
-  corRestClientMultiPerform(multiP, 10000);
-
-  CorRestClientResponse* rP = corRestClientMultiResponse(multiP, 0);
-  if ((rP == NULL) || (rP->error != CORR_OK) || (rP->statusCode == 0))
-  {
-    COR_W("the broker (%s) did not answer: %s", url, ((rP != NULL) && (rP->errorDetail[0] != 0)) ? rP->errorDetail : "no answer");
-    corRestClientMultiDestroy(multiP);
-    return false;
-  }
-
-  answerP->status = rP->statusCode;
-
-  for (int ix = 0; ix < rP->headerCount; ix++)
-  {
-    if ((rP->headerV[ix].key != NULL) && (strcasecmp(rP->headerV[ix].key, "Location") == 0) && (rP->headerV[ix].value != NULL))
-    {
-      int len = strlen(rP->headerV[ix].value);
-      answerP->location = corAlloc(allocP, len + 1);
-      memcpy(answerP->location, rP->headerV[ix].value, len + 1);
-    }
-  }
-
-  if ((rP->body != NULL) && (rP->bodyLen > 0))
-  {
-    answerP->text = corAlloc(allocP, rP->bodyLen + 1);
-    memcpy(answerP->text, rP->body, rP->bodyLen);
-    answerP->text[rP->bodyLen] = 0;
-
-    char*   copy = corAlloc(allocP, rP->bodyLen + 1);       // parsed in place: the text stays readable
-    CorJson json;
-
-    memcpy(copy, answerP->text, rP->bodyLen + 1);
-    corJsonCreate(&json, allocP);
-    answerP->body = corJsonParse(&json, copy);
-  }
-
-  corRestClientMultiDestroy(multiP);
-  return true;
-}
 
 
 
@@ -393,10 +260,12 @@ static bool typesFallback(CorAlloc* allocP, int selectionIx, const char* tenant)
   if ((selP->typesSeen != NULL) && (strcmp(selP->typesSeen, json) == 0))
     return false;
 
+  pthread_mutex_lock(&selectionMutex);
   if (selP->typesSeen != NULL) free(selP->typesSeen);
   if (selP->json      != NULL) free(selP->json);
   selP->typesSeen = strdup(json);
   selP->json      = strdup(json);
+  pthread_mutex_unlock(&selectionMutex);
 
   return true;
 }
@@ -1358,4 +1227,32 @@ void subsStop(void)
 {
   if (checkStarted == true)
     pthread_join(checkTid, NULL);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// subsSelectionsLd - a copy, in allocP, of each NGSI-LD selection's selecting members (a JSON object as text)
+//
+int subsSelectionsLd(CorAlloc* allocP, char** jsonV, int max)
+{
+  int n = 0;
+
+  pthread_mutex_lock(&selectionMutex);
+
+  for (int ix = 0; (ix < selections) && (n < max); ix++)
+  {
+    if ((selectionV[ix].v2 == true) || (selectionV[ix].json == NULL))
+      continue;
+
+    int len = strlen(selectionV[ix].json);
+    jsonV[n] = corAlloc(allocP, len + 1);
+    memcpy(jsonV[n], selectionV[ix].json, len + 1);
+    ++n;
+  }
+
+  pthread_mutex_unlock(&selectionMutex);
+
+  return n;
 }

@@ -22,6 +22,8 @@
 #include <stdbool.h>                     // bool
 #include <stdint.h>                      // int64_t
 
+#include "corAlloc/CorAlloc.h"           // CorAlloc
+
 
 
 //
@@ -44,5 +46,11 @@ extern int64_t  subsGapTake(const char* tenant);
 // (503, 413, 500) - the broker does not send it again. It closes, as every gap, with the next notification taken in.
 //
 extern void     subsGapOpen(const char* tenant, int64_t from);
+
+//
+// subsSelectionsLd - a copy, in allocP, of each NGSI-LD selection's selecting members (entities, q, geoQ, ...: a JSON
+// object as text); returns how many. NGSIv2 selections are left out: NGSIv2 has no temporal API to fill a gap from.
+//
+extern int      subsSelectionsLd(CorAlloc* allocP, char** jsonV, int max);
 
 #endif  // CONCORD_SUBS_H_

@@ -19,6 +19,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
+#include <stdbool.h>                     // bool
 #include <stdint.h>                      // uint64_t, int64_t
 
 #include "corAlloc/CorAlloc.h"           // CorAlloc
@@ -58,11 +59,26 @@ extern void      changeCacheCommit(ChangeCache* cacheP);     // the batch was wr
 extern void      changeCacheRollback(ChangeCache* cacheP);   // the batch was not written: back to before it
 extern void      changeCacheRelease(ChangeCache* cacheP);
 
+//
+// changeCacheChanged - true unless `ts` is the newest one seen for `key`; the newest is remembered (and logged for a
+// rollback)
+//
+extern bool      changeCacheChanged(ChangeCache* cacheP, uint64_t key, int64_t ts);
+
+//
+// flattenInstanceKey - an attribute instance's key in a ChangeCache
+//
+extern uint64_t  flattenInstanceKey(const char* tenant, const char* entityId, const char* attr, const char* datasetId);
+
 
 
 // -----------------------------------------------------------------------------
 //
 // flattenEntry - the records of one journal entry, handed one at a time to recordCb
+//
+// A notification, or a page of a gap's fill (the temporal representation: each attribute an array of its instances,
+// made into records as a notification's are), makes the records of its changed attribute instances; a gap, and a
+// gap filled, one record.
 //
 // The entry is copied into allocP and parsed there; the records' strings point into allocP and stay valid until
 // it is reset. Returns the number of records, -1 for an entry that is not a notification (logged, skipped).

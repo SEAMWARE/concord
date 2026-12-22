@@ -46,6 +46,7 @@
 #include "journal.h"                     // journalAppendBatch, journalStart, journalEnd
 #include "sinks.h"                       // sinksHealth
 #include "subs.h"                        // subsGapTake, subsGapOpen
+#include "filler.h"                      // fillerAdd
 #include "version.h"                     // CONCORD_VERSION
 #include "receiver.h"                    // Own interface
 
@@ -298,6 +299,21 @@ static void* journalThread(void* argP)
       lenV[ix]  = batchV[ix].entryLen;
     }
 
+    //
+    // A gap that closes is a gap to fill: kept on disk before its record goes into the journal. The kind is the
+    // envelope's byte 9: only a gap's entry is decoded.
+    //
+    for (int ix = 0; ix < taken; ix++)
+    {
+      Envelope env;
+
+      if ((batchV[ix].entryLen > 9) && (batchV[ix].entry[9] == 'G') && (envelopeDecode(batchV[ix].entry, batchV[ix].entryLen, &env) == 0))
+      {
+        if (fillerAdd(env.tenant, env.gapFrom, env.receivedAt) != 0)
+          COR_W("the gap of tenant '%s' could not be kept to fill - it is filled unless concord stops first", env.tenant);
+      }
+    }
+
     if (concord.testJournalDelayMs > 0)
       usleep(concord.testJournalDelayMs * 1000);
 
@@ -343,25 +359,6 @@ static void* journalThread(void* argP)
   if (lenV   != NULL) free(lenV);
 
   return NULL;
-}
-
-
-
-// -----------------------------------------------------------------------------
-//
-// receiverGap -
-//
-int receiverGap(const char* tenant, int64_t gapFrom)
-{
-  int   entryLen = envelopeSize(tenant, concord.source, "", 0);
-  char  entry[512];
-
-  if (entryLen > (int) sizeof(entry))
-    return -1;
-
-  envelopeEncode(entry, nowNs(), 'G', gapFrom, tenant, concord.source, "", NULL, 0);
-
-  return journalAppend(entry, entryLen, NULL);
 }
 
 

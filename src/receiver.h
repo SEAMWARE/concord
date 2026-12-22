@@ -27,11 +27,6 @@
 extern bool     receiverStart(void);
 extern void     receiverStop(void);
 
-//
-// receiverGap - put a gap record in the journal: the history of (source, tenant) has a hole from gapFrom to now
-//
-extern int      receiverGap(const char* tenant, int64_t gapFrom);
-
 extern int64_t  nowNs(void);
 
 #endif  // CONCORD_RECEIVER_H_

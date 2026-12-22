@@ -17,7 +17,8 @@ history is stored; Spark, Flink, Snowflake, DuckDB or a data lake read it from t
 
 - **Nothing lost once taken.** A notification is answered only when it is on disk, in concord's journal; each sink
   moves on only when its write is durable. Where the history may have a hole - concord down, a subscription lost, a
-  notification refused - a gap record says so, with its start and end.
+  notification refused - a gap record says so, with its start and end; where the broker keeps history (its temporal
+  API), concord fills the gap from it.
 - **One record per change**, with a key that is the same every time: duplicates are harmless.
 - **Any broker** - concord needs nothing beyond NGSI-LD subscriptions, or NGSIv2's.
 - **Sinks are plugins** with a small C interface.

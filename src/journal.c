@@ -717,24 +717,39 @@ int journalCursorLoad(const char* name, uint64_t* offsetP)
 //
 int journalCursorSave(const char* name, uint64_t offset)
 {
-  char path[1400];
-  char tmpPath[1400];
+  char fileName[300];
   char text[32];
 
-  snprintf(path,    sizeof(path),    "%s/cursor.%s",     journalDir, name);
-  snprintf(tmpPath, sizeof(tmpPath), "%s/cursor.%s.tmp", journalDir, name);
+  snprintf(fileName, sizeof(fileName), "cursor.%s", name);
+
+  int len = snprintf(text, sizeof(text), "%llu\n", (unsigned long long) offset);
+  return journalFileSave(fileName, text, len);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// journalFileSave - a small file of the journal directory, whole or not at all: a temporary file, synced, renamed
+//
+int journalFileSave(const char* fileName, const char* text, int textLen)
+{
+  char path[1400];
+  char tmpPath[1400];
+
+  snprintf(path,    sizeof(path),    "%s/%s",     journalDir, fileName);
+  snprintf(tmpPath, sizeof(tmpPath), "%s/%s.tmp", journalDir, fileName);
 
   int fd = open(tmpPath, O_WRONLY | O_CREAT | O_TRUNC, 0640);
   if (fd < 0)
   {
-    COR_E("cannot write the cursor %s: %s", tmpPath, strerror(errno));
+    COR_E("cannot write %s: %s", tmpPath, strerror(errno));
     return -1;
   }
 
-  int len = snprintf(text, sizeof(text), "%llu\n", (unsigned long long) offset);
-  if ((write(fd, text, len) != len) || (fdatasync(fd) != 0))
+  if ((write(fd, text, textLen) != textLen) || (fdatasync(fd) != 0))
   {
-    COR_E("cannot write the cursor %s: %s", tmpPath, strerror(errno));
+    COR_E("cannot write %s: %s", tmpPath, strerror(errno));
     close(fd);
     return -1;
   }
@@ -742,12 +757,24 @@ int journalCursorSave(const char* name, uint64_t offset)
 
   if (rename(tmpPath, path) != 0)
   {
-    COR_E("cannot rename the cursor %s: %s", tmpPath, strerror(errno));
+    COR_E("cannot rename %s: %s", tmpPath, strerror(errno));
     return -1;
   }
 
   dirSync();
   return 0;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// journalFilePath - a file of the journal directory, its path
+//
+char* journalFilePath(const char* fileName, char* buf, int bufLen)
+{
+  snprintf(buf, bufLen, "%s/%s", journalDir, fileName);
+  return buf;
 }
 
 

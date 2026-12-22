@@ -253,13 +253,13 @@ static void changeCacheGrow(ChangeCache* cacheP)
 
 // -----------------------------------------------------------------------------
 //
-// changed - true unless `ts` is the newest one seen for `key`; the newest is remembered
+// changeCacheChanged - true unless `ts` is the newest one seen for `key`; the newest is remembered
 //
 // Notifications need not arrive in order: with several broker instances, a later change can overtake an earlier one.
 // An older `ts` is a change that came late - written, while the cache keeps the newest. If that older change was
 // written before, it comes again with the same key: a duplicate, never a loss.
 //
-static bool changed(ChangeCache* cacheP, uint64_t key, int64_t ts)
+bool changeCacheChanged(ChangeCache* cacheP, uint64_t key, int64_t ts)
 {
   if (key == 0)
     key = 1;     // 0 marks an empty slot
@@ -286,6 +286,17 @@ static bool changed(ChangeCache* cacheP, uint64_t key, int64_t ts)
   }
 
   return (ts != cacheP->tsV[slot]);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// flattenInstanceKey -
+//
+uint64_t flattenInstanceKey(const char* tenant, const char* entityId, const char* attr, const char* datasetId)
+{
+  return fnv1a(fnv1a(fnv1a(fnv1a(0xcbf29ce484222325ULL, tenant), entityId), attr), datasetId);
 }
 
 
@@ -509,21 +520,21 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
   for (int ix = 0; (valueMemberV[ix] != NULL) && (valueP == NULL); ix++)
     valueP = corTreeLookup(instP, valueMemberV[ix]);
 
-  uint64_t instKey = fnv1a(fnv1a(fnv1a(fnv1a(0xcbf29ce484222325ULL, fP->envP->tenant), entityId), attrName), rec.datasetId);
+  uint64_t instKey = flattenInstanceKey(fP->envP->tenant, entityId, attrName, rec.datasetId);
 
   if ((rec.deletedAt != 0) || isNullUri(valueP))
   {
     rec.op  = ConcordOpDeleted;
     rec.key = fnv1aInt(fnv1a(fnv1a(fnv1a(keyBase(fP), entityId), attrName), rec.datasetId), (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);
 
-    changed(fP->cacheP, instKey, (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);   // a value given after the deletion is new
+    changeCacheChanged(fP->cacheP, instKey, (rec.deletedAt != 0) ? rec.deletedAt : rec.receivedAt);   // a value given after the deletion is new
     return emit(fP, &rec);
   }
 
   //
   // Unchanged since the last notification this reader saw? Only known when the broker gives modifiedAt
   //
-  if ((rec.modifiedAt != 0) && (changed(fP->cacheP, instKey, rec.modifiedAt) == false))
+  if ((rec.modifiedAt != 0) && (changeCacheChanged(fP->cacheP, instKey, rec.modifiedAt) == false))
     return 0;
 
   rec.op = ConcordOpUpdated;
@@ -740,11 +751,11 @@ static int attrFlattenV2(Flatten* fP, const char* entityId, const char* entityTy
     rec.deletedAt = at;
     rec.key       = fnv1aInt(fnv1a(entityKey, attrName), at);
 
-    changed(fP->cacheP, instKey, at);    // a value given after the deletion is new
+    changeCacheChanged(fP->cacheP, instKey, at);    // a value given after the deletion is new
     return emit(fP, &rec);
   }
 
-  if ((rec.modifiedAt != 0) && (changed(fP->cacheP, instKey, rec.modifiedAt) == false))
+  if ((rec.modifiedAt != 0) && (changeCacheChanged(fP->cacheP, instKey, rec.modifiedAt) == false))
     return 0;
 
   rec.op = ConcordOpUpdated;
@@ -885,6 +896,26 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
   }
 
   //
+  // The gap filled: the same source, tenant, gapFrom and receivedAt as the gap's record, and the attribute instances
+  // the broker gave. The fill's records came before it.
+  //
+  if (envP->kind == 'F')
+  {
+    ConcordRecord rec;
+
+    recordInit(&f, &rec, NULL, NULL);
+    rec.op           = ConcordOpGapFilled;
+    rec.gapFrom      = envP->gapFrom;
+    rec.valueKind    = ConcordValueInteger;
+    rec.valueInteger = 0;
+    for (int ix = 0; (ix < envP->bodyLen) && (envP->body[ix] >= '0') && (envP->body[ix] <= '9'); ix++)
+      rec.valueInteger = rec.valueInteger * 10 + (envP->body[ix] - '0');
+    rec.key          = fnv1a(fnv1aInt(fnv1aInt(fnv1a(fnv1a(0xcbf29ce484222325ULL, envP->source), envP->tenant), envP->gapFrom), envP->receivedAt), "filled");
+
+    return (recordCb(&rec, ctx) == 0) ? 1 : -1;
+  }
+
+  //
   // The body is parsed in place: a copy of it, in allocP, so the journal reader's buffer stays as it is
   //
   char* body = corAlloc(allocP, envP->bodyLen + 1);
@@ -895,17 +926,37 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
   CorJson* jsonP = corJsonCreate(&json, allocP);
   CorNode* rootP = corJsonParse(jsonP, body);
 
-  if ((rootP == NULL) || (rootP->type != CorObject))
-  {
-    COR_W("a notification that is not a JSON object - skipped");
-    return -1;
-  }
+  //
+  // A page of a gap's fill is the broker's answer to a temporal query: the array of entities itself. Its instances
+  // are older than what the notifications after the gap brought - written as changes that came late - and an
+  // instance a notification already brought is its newest, and makes no record again.
+  //
+  CorNode* dataP = NULL;
 
-  CorNode* dataP = corTreeLookup(rootP, "data");
-  if ((dataP == NULL) || (dataP->type != CorArray))
+  if (envP->kind == 'T')
   {
-    COR_W("a notification without a data array - skipped");
-    return -1;
+    if ((rootP == NULL) || (rootP->type != CorArray))
+    {
+      COR_W("a page of a gap's fill that is not a JSON array - skipped");
+      return -1;
+    }
+
+    dataP = rootP;
+  }
+  else
+  {
+    if ((rootP == NULL) || (rootP->type != CorObject))
+    {
+      COR_W("a notification that is not a JSON object - skipped");
+      return -1;
+    }
+
+    dataP = corTreeLookup(rootP, "data");
+    if ((dataP == NULL) || (dataP->type != CorArray))
+    {
+      COR_W("a notification without a data array - skipped");
+      return -1;
+    }
   }
 
   for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)

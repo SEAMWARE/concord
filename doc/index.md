@@ -12,7 +12,8 @@ history is stored; Spark, Flink, Snowflake, DuckDB, a GIS or a data lake read it
   relies on is listed in [Brokers](brokers.md).
 - **Nothing lost once taken.** A notification is answered only when it is on disk, in concord's journal; each sink
   moves on only when its write is durable. Where the history may have a hole - concord down, a subscription lost - a
-  gap record says so, with its start and end. [What "no loss" means](guarantees.md), exactly.
+  gap record says so, with its start and end; where the broker keeps history (its temporal API), concord fills the
+  gap from it. [What "no loss" means](guarantees.md), exactly.
 - **One record per change.** A notification carries every attribute of an entity; concord keeps the ones whose
   `modifiedAt` moved. A record has the entity, the attribute, its value in a typed member, the geometry of a
   GeoProperty, the sub-attributes and every timestamp. [The record](records.md).

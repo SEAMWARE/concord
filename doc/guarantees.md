@@ -48,10 +48,43 @@ What concord cannot see, and writes no gap for: a change the broker never tried 
 instances behind a load balancer, a subscription made through one instance reaches the others after a short time;
 a change made on another instance in that time is not notified and not counted as a failure. The same holds for any
 broker that does not notify a change it should have. A broker that keeps history (the temporal API) holds such
-changes.
+changes; with no gap, concord does not ask it for them.
 
 After a gap the next notification of each entity gives a record for every attribute: nothing is known to be
 unchanged. The attributes that did not change come with the key of their earlier record.
+
+## Filling a gap
+
+A broker with the temporal API (TS 104-175, clause 11) keeps what a gap missed. When a gap closes, concord asks it
+for the changes of the gap's time, for each NGSI-LD selection - its entity selectors, `q`, `geoQ`, `scopeQ`, `lang`,
+`datasetId`:
+
+    GET /ngsi-ld/v1/temporal/entities?local=true&options=sysAttrs&timerel=between&timeproperty=modifiedAt
+                                      &timeAt=<gapFrom - margin>&endTimeAt=<gap end + margin>&...
+
+and writes what the broker gives: the attribute changes of the gap - updates and attribute deletions - as records,
+each with the key a notification of it would have given, and then a **`gapFilled`** record, with the gap's
+`gapFrom` and `receivedAt` and the number of attribute instances the broker gave. A gap with its `gapFilled` record
+has its attribute changes in the history; a gap without one has not.
+
+- **The margin**, `--gapMargin` (1 s) on each side: a gap is timed by concord's clock, a change by the broker's. A
+  change of the margin that concord had taken in comes again, with its key; the newest of an attribute, not at all.
+- **Order**: a fill's records come after the notification that closed the gap - changes that arrived late
+  ([Order](#order)).
+- **Entity deletions are not filled.** The temporal representation keeps an attribute's deletion
+  (`urn:ngsi-ld:null` and `deletedAt`, TS 104-175 5.3.2.5), not an entity's.
+- **`watchedAttributes`** is not part of the query: every change of a selected entity is filled.
+- **NGSIv2** selections are not filled: NGSIv2 has no temporal API.
+- **What the broker holds**: a history kept for less time than the gap gives fewer changes, a broker that keeps none
+  and answers gives none; the `gapFilled` record says how many it gave.
+- **A broker that cannot answer the query** - no temporal API (404, 501; coraine without `--troe`: 422), a query it
+  refuses (400) - leaves the gap without `gapFilled`, and concord logs why. A broker that does not answer, or answers
+  5xx, is asked again (1 s, doubling to 60 s).
+- **Kept across a stop**: the gaps to fill are in `<journalDir>/fills`, written before the gap's record goes into the
+  journal; a gap leaves it when its `gapFilled` is in the journal. A fill cut short by a stop runs again from its
+  start at the next: its records come again, with their keys.
+
+`--noGapFill` turns filling off.
 
 ## Duplicates
 
@@ -61,7 +94,9 @@ A record can be written more than once:
   jsonl file may hold the lines a failed write got out;
 - after a gap, unchanged attributes are written again (above);
 - after notifications that arrived out of order, an attribute that changed between them can come again with its
-  earlier record's key ([Order](#order)).
+  earlier record's key ([Order](#order));
+- a [filled gap](#filling-a-gap) brings again the changes of its margins that concord had taken in, and all of a fill
+  that a stop cut short.
 
 The parquet sink writes no row twice: a retried batch replaces its file.
 
@@ -81,4 +116,5 @@ their `modifiedAt` (`observedAt` for a measurement's own time); a reader that ne
 
 [`test/e2e-guarantees.sh`](testing.md) forces each case: a sink down while updates come; concord stopped and started; a
 torn journal tail; a full journal, and the gap it leaves; the broker down and back without its subscriptions; concord
-started before its broker. Each check was shown to fail against code without the behaviour it tests.
+started before its broker. [`test/e2e-fill.sh`](testing.md) fills gaps from a broker that keeps history. Each check
+was shown to fail against code without the behaviour it tests.

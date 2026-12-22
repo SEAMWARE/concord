@@ -47,7 +47,10 @@ typedef struct Concord
   int          checkInterval;     // seconds between subscription checks
   int          subscriptionTtl;   // seconds; the subscriptions' expiresAt is renewed before it is reached
   int          testJournalDelayMs;  // tests: each journal write waits this long first (a stop's race made wide)
+  int          testFillDelayMs;     // tests: each gap's fill waits this long first (a stop in the middle of a fill)
   int          cooldownMs;        // the subscriptions' notification.endpoint.cooldown (TS 104-175 5.2.6.6.1)
+  bool         noGapFill;         // fill no gap from the broker's temporal API
+  int          gapMarginMs;       // a gap's fill asks for this much more on each side (concord's clock times a gap, the broker's the changes)
   char*        traceLevels;
   char*        logDir;
   bool         logToScreen;

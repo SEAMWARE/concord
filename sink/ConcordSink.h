@@ -34,7 +34,7 @@
 
 
 
-#define CONCORD_SINK_ABI_VERSION  3       // 2: servicePath; 3: the names (concord)
+#define CONCORD_SINK_ABI_VERSION  4       // 2: servicePath; 3: the names (concord); 4: ConcordOpGapFilled
 
 
 
@@ -46,7 +46,9 @@ typedef enum ConcordOp
 {
   ConcordOpUpdated = 0,      // created or given a value (a notification cannot tell the two apart for an attribute)
   ConcordOpDeleted,          // the attribute instance, or the whole entity (attr == NULL), was deleted
-  ConcordOpGap               // the history has a hole here: concord could not take notifications from `gapFrom` on
+  ConcordOpGap,              // the history has a hole here: concord could not take notifications from `gapFrom` on
+  ConcordOpGapFilled         // the gap [gapFrom, receivedAt) was filled from the broker's temporal API: its attribute changes
+                             // are in the records before this one; valueInteger: the attribute instances the broker gave
 } ConcordOp;
 
 
@@ -107,7 +109,7 @@ typedef struct ConcordRecord
   int64_t          modifiedAt;
   int64_t          deletedAt;
   int64_t          receivedAt;     // when concord took the notification in
-  int64_t          gapFrom;        // ConcordOpGap: the hole is [gapFrom, receivedAt)
+  int64_t          gapFrom;        // ConcordOpGap, ConcordOpGapFilled: the hole is [gapFrom, receivedAt)
 } ConcordRecord;
 
 

@@ -20,7 +20,7 @@ value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns
 | member | |
 |---|---|
 | `key` | 16 hex digits: a hash of source, tenant, (NGSIv2: service path and entity type,) entity id, attribute, datasetId and the change's time (`modifiedAt`, or `deletedAt`). The same change has the same key - in every sink, after any retry - so a reader removes duplicates by it |
-| `op` | `updated` (an attribute instance created or given a value - a notification does not tell the two apart), `deleted` (an attribute instance, or with no `attr` the entity), `gap` |
+| `op` | `updated` (an attribute instance created or given a value - a notification does not tell the two apart), `deleted` (an attribute instance, or with no `attr` the entity), `gap`, `gapFilled` |
 | `source` | `--source`: which broker |
 | `tenant` | the tenant (NGSIv2: the service); absent for the default tenant |
 | `servicePath` | NGSIv2: the entity's service path (`Fiware-ServicePath`, `/` when the broker gives none); absent for NGSI-LD |
@@ -28,14 +28,14 @@ value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns
 | `attr` | the attribute's short name; absent for an entity deletion and a gap |
 | `attrType` | `Property`, `Relationship`, `GeoProperty`, `LanguageProperty`, `VocabProperty`, `JsonProperty`, `ListProperty`, `ListRelationship`; NGSIv2: the attribute's type as the broker gives it (`Number`, `Text`, `Relationship`, `geo:json`, ...) |
 | `datasetId` | absent for the default instance |
-| `value` | the value: a number, a string, a boolean, or JSON - an object, an array, a LanguageProperty's map, a JsonProperty's `json`, a ListProperty's `valueList`, a VocabProperty's `vocab` |
+| `value` | the value: a number, a string, a boolean, or JSON - an object, an array, a LanguageProperty's map, a JsonProperty's `json`, a ListProperty's `valueList`, a VocabProperty's `vocab`; `gapFilled`: the number of attribute instances the broker gave |
 | `object` | a Relationship's target; several targets (an array, a ListRelationship's `objectList`) as a JSON array |
 | `geometry` | a GeoProperty's value - NGSIv2: a `geo:json` attribute's - GeoJSON (also in `value`) |
 | `unitCode` | |
 | `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized; NGSIv2: its metadata, without the builtin ones |
 | `observedAt`, `createdAt`, `modifiedAt`, `deletedAt` | the instance's times, ISO 8601 UTC with microseconds |
-| `gapFrom` | a gap's start: the hole is from `gapFrom` to `receivedAt` |
-| `receivedAt` | when concord took the notification in |
+| `gapFrom` | a gap's start: the hole is from `gapFrom` to `receivedAt` (`gapFilled`: the gap's) |
+| `receivedAt` | when concord took the notification in (a filled change: when concord took it from the broker's history; `gapFilled`: the gap's end) |
 
 Example, an update of a temperature:
 
@@ -67,6 +67,10 @@ one; a deletion without one - Orion 4.5.0 gives none; coraine does since its bui
 
 `op` `gap`, with `source`, `tenant`, `gapFrom` and `receivedAt`, and no entity: concord may have missed changes of
 that tenant between the two times. [Gaps](guarantees.md#gaps) says when it writes one.
+
+`op` `gapFilled`, with the same `source`, `tenant`, `gapFrom` and `receivedAt` as the gap's record, and `value` the
+number of attribute instances the broker gave: the gap's attribute changes, taken from the broker's history, are in
+the records before it. [Filling a gap](guarantees.md#filling-a-gap).
 
 ## Names
 

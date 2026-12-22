@@ -1,7 +1,7 @@
 # Design
 
 concord is one process with a thread per job: the HTTP listener (corHttp's event loop), the journal writer, a
-delivery thread per sink, and the subscription checker.
+delivery thread per sink, the subscription checker, and the gap filler.
 
 ```text
  broker ──POST /notify/<source>──▶ listener ──queue──▶ journal writer ──▶ journal (segments on disk)
@@ -11,12 +11,13 @@ delivery thread per sink, and the subscription checker.
                                                      sink thread: read → records → write → cursor   (one per sink)
 
  subscription checker ──▶ broker: create, read back, renew; the "alive" file; gaps
+ gap filler           ──▶ broker: GET /temporal/entities for a closed gap ──▶ journal (pages, then "filled")
 ```
 
 ## The listener
 
 `POST /notify/<source>` copies the body into an **envelope** - a version byte, the time it was received, the kind
-(`N` an NGSI-LD notification, `V` an NGSIv2 one, `G` a gap), the tenant (`NGSILD-Tenant`, or NGSIv2's `Fiware-Service`),
+(`N` an NGSI-LD notification, `V` an NGSIv2 one, `G` a gap, `T` a page of a gap's fill, `F` a gap filled), the tenant (`NGSILD-Tenant`, or NGSIv2's `Fiware-Service`),
 the source, NGSIv2's service path (`Fiware-ServicePath`) - queues it, and suspends the connection. NGSIv2's come to
 `POST /notify/<source>/v2`, the URL concord wrote into its NGSIv2 subscriptions. The connection is suspended:
 the event loop never waits for a disk. If the tenant has an open gap, a gap envelope is queued just before it.
@@ -83,11 +84,37 @@ last check that found a lost subscription, a refused notification - and closes w
 tenant is taken in, which carries the gap envelope just before it into the journal. While a gap is open, `alive`
 keeps its start, so that a second restart does not shorten it.
 
+## Filling a gap
+
+A gap that closes - its `G` entry in the batch the journal writer is about to write - is added to the **fills** file
+in the journal directory first (a line each: from, to, tenant; written as a cursor is), so that a crash between the
+two leaves no gap unfilled; the same gap written again, after its batch was refused, is the one fill, to its later
+end. The filler thread takes the gaps from that list, one at a time:
+
+1. for each NGSI-LD selection, and each of its entity selectors (the temporal API takes one id pattern and one list
+   of types), `GET /temporal/entities` with the selector, the selection's `q`, `geoQ`, `scopeQ`, `lang` and
+   `datasetId`, `local=true`, `options=sysAttrs`, and the gap's time by `modifiedAt`, widened by `--gapMargin`;
+2. pages: `limit` 20 entities and `offset`; in each entity page, `firstN` 100 instances an attribute and `offsetN`
+   (TS 104-176 6.4.7.3). The instance pages go on while a page brings an instance newer than the newest the fill has
+   seen of its attribute instance - a broker may answer an `offsetN` past the end with the last instance again, or
+   cap `firstN` lower. The next `offsetN` is the largest count of one attribute instance in the page, so none is
+   skipped;
+3. each page that brings something new goes into the journal as it came (`T`), and at the end, `F`: the gap filled,
+   with the number of instances;
+4. the gap leaves the fills file.
+
+A sink makes a `T` page's records as a notification's: the temporal representation is an entity whose attributes
+are arrays of instances, which the change detection takes one by one - an instance older than the newest it has
+seen is a change that came late, and written; the newest itself, brought by a notification already, makes no
+record. A broker that does not answer, or answers 5xx, is asked again (1 s, doubling to 60 s); any other answer
+leaves the gap unfilled, logged.
+
 ## Stopping
 
-SIGTERM: the checker stops; the listener refuses new notifications (503); the journal writer writes and answers
-what is queued, and the event loop sends those answers before it stops - a connection the listener has not
-accepted by then is reset by the kernel, unread; each sink finishes its write and is closed; the journal is closed.
+SIGTERM: the checker stops; the filler stops (a fill cut short runs again at the next start); the listener refuses
+new notifications (503); the journal writer writes and answers what is queued, and the event loop sends those
+answers before it stops - a connection the listener has not accepted by then is reset by the kernel, unread; each
+sink finishes its write and is closed; the journal is closed.
 
 ## Sinks as plugins
 

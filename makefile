@@ -37,7 +37,7 @@ CFLAGS      = $(OPT) -Wall -Werror -Wundef -Wno-format-truncation -fstack-protec
 OBJDIR      = obj/$(BUILD)
 PICDIR      = obj/$(BUILD)-pic
 
-SOURCES     = src/concord.c src/journal.c src/envelope.c src/receiver.c src/isoTime.c src/flatten.c src/sinks.c src/subs.c
+SOURCES     = src/concord.c src/journal.c src/envelope.c src/receiver.c src/isoTime.c src/flatten.c src/sinks.c src/subs.c src/broker.c src/filler.c
 OBJECTS     = $(SOURCES:src/%.c=$(OBJDIR)/%.o)
 
 #
@@ -109,7 +109,7 @@ $(PICDIR)/parquetSink.o: plugins/parquet/parquetSink.c
 	@mkdir -p $(PICDIR)
 	$(CC) $(CFLAGS) -I$(DUCKDB_DIR)/include -fPIC -fvisibility=hidden -c $< -o $@
 
-sinks/parquet.so: $(PICDIR)/parquetSink.o
+sinks/parquet.so: $(PICDIR)/parquetSink.o $(PICDIR)/concordRecordJson.o
 	@mkdir -p sinks
 	$(CC) $(EXTRA_LDFLAGS) -shared -o $@ $^ -L$(DUCKDB_DIR)/lib -Wl,-rpath,$(DUCKDB_DIR)/lib -lduckdb
 

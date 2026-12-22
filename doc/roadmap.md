@@ -5,9 +5,6 @@ Snowflake, Flink.
 
 ## Next
 
-- **Filling gaps from the broker's history.** A gap record says when concord may have missed changes; a broker with a
-  temporal API holds them. concord is to ask it (`GET /ngsi-ld/v1/temporal/entities`, by `modifiedAt`, local) for the
-  gap's time range and write what it finds, marking the gap filled.
 - **PostGIS sink** - the history as rows of a PostgreSQL table with a geometry column: QGIS and ArcGIS read it
   directly.
 - **GeoParquet** - the parquet sink's geometry as WKB with GeoParquet metadata (DuckDB's spatial extension), for the

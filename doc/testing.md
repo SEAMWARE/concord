@@ -10,6 +10,7 @@ throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, fr
 | test | what it forces and checks |
 |---|---|
 | `e2e-guarantees.sh` | **1** a create: a record per attribute. **2** an update: only the changed attribute. **3** the sink down while updates come: nothing written; back, exactly the records missed, none twice; `/health` shows the failures and the backlog, then neither. **4** concord stopped, a change made, started: nothing written again, a gap, then every attribute. **5** a torn journal tail: cut, and the journal goes on. **6** the journal full: 503, and one gap when there is room again. **7** the broker down: no gap; back without the subscription: made again, one gap. **8** concord started before the broker: it runs, subscribes when the broker comes, one gap **9** the broker cannot reach concord (a relay in between, stopped): the failure seen at the next check, and a gap before the next change. |
+| `e2e-fill.sh` | against a coraine that keeps history (`--database corDB --troe corDB`): **1** concord stopped while three updates, an attribute deletion and an entity creation happen: the gap, then each of them, then one `gapFilled` with the gap's times; the change that closed the gap written once **2** 25 entities and 150 updates of one attribute in a gap: more than one page of entities and of instances, every change filled **3** concord stopped in the middle of a fill (`--testFillDelay`): kept in `fills`, filled at the next start **4** `--noGapFill`: a gap, no fill **5** a broker without history (422): the gap not filled, the log says why |
 | `e2e-keys.sh` | two concord instances (two sources) on one broker: the same changes, no key in common |
 | `e2e-stop.sh` | SIGTERM while four clients post notifications, each journal write held 300 ms: nothing in the history after a restart that was not answered 200 (a notification kept but left unanswered fails this), and every 200 in it; a second concord on the same journal directory does not start |
 | `e2e-order.sh` | notifications posted out of order, no broker: a change that arrives after a newer one is written; the newer again writes nothing |
@@ -25,7 +26,8 @@ the release image 0.11.1 has not); the kafka test needs a Kafka on `localhost:90
     docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
 
 Hidden options make the failures happen on demand: `--jsonlFailWhile <file>` and `--parquetFailWhile <file>` (the
-sink fails while the file exists), `--testJournalDelay <ms>` (each journal write held).
+sink fails while the file exists), `--testJournalDelay <ms>` (each journal write held), `--testFillDelay <ms>` (each
+gap's fill held).
 
 ## A test is proven when
 

@@ -43,6 +43,7 @@
 #include "corArgs/CorArg.h"              // CorArg, CORARGS_END
 
 #include "ConcordSink.h"                  // ConcordSinkDriver, ConcordRecord
+#include "concordRecordJson.h"            // concordOpName
 
 
 
@@ -277,7 +278,7 @@ static int parquetWrite(void* sinkP, const ConcordRecord* recordV, int records)
 
     duckdb_append_varchar(appender, day);
     duckdb_append_varchar(appender, key);
-    duckdb_append_varchar(appender, (rP->op == ConcordOpUpdated) ? "updated" : (rP->op == ConcordOpDeleted) ? "deleted" : "gap");
+    duckdb_append_varchar(appender, concordOpName(rP->op));
     appendText(appender, rP->source);
     appendText(appender, rP->tenant);
     appendText(appender, rP->servicePath);
