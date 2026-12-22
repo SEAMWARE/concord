@@ -106,6 +106,8 @@ static pthread_mutex_t gapMutex = PTHREAD_MUTEX_INITIALIZER;
 static char        notifyUri[1024];
 static char        notifyUriV2[1100];
 static char*       v2IdV[TENANTS_MAX][SELECTIONS_MAX][2];   // NGSIv2: the broker's ids of each selection's two subscriptions
+static char        lastFailureV[TENANTS_MAX][SELECTIONS_MAX][2][48];   // each subscription's lastFailure at the last check
+static int64_t     startedAt;
 static pthread_t   checkTid;
 static bool        checkStarted = false;
 
@@ -472,9 +474,44 @@ static int subscriptionEnsureLd(CorAlloc* allocP, int selectionIx, const char* t
 //
 // subscriptionCheckLd - read it back: gone, expiring, failing? 1: there, 0: gone, -1: the broker did not answer
 //
-static int subscriptionCheckLd(CorAlloc* allocP, int selectionIx, const char* tenant)
+// -----------------------------------------------------------------------------
+//
+// failureCheck - a notification the broker could not deliver is a gap: it is not sent again
+//
+// The broker says so in the subscription's notification.lastFailure (NGSI-LD and NGSIv2 alike). A value that differs
+// from the last check's - or, at the first check, one from after cornus started - is a failure since the last check:
+// the gap opens at that check. Failures before the start are covered by the start's own gap.
+//
+static void failureCheck(CorNode* notificationP, int tenantIx, int selectionIx, int role, const char* id)
 {
-  Selection*   selP = &selectionV[selectionIx];
+  CorNode* lastP = (notificationP != NULL) ? corTreeLookup(notificationP, "lastFailure") : NULL;
+
+  if ((lastP == NULL) || (lastP->type != CorString))
+    return;
+
+  char* knownP = lastFailureV[tenantIx][selectionIx][role];
+  bool  isNew  = (knownP[0] == 0) ? (isoTimeParse(lastP->value.s) >= startedAt) : (strcmp(knownP, lastP->value.s) != 0);
+
+  snprintf(knownP, sizeof(lastFailureV[0][0][0]), "%s", lastP->value.s);
+
+  if (isNew == false)
+    return;
+
+  COR_W("subscription %s (tenant '%s'): a notification failed (lastFailure %s) - not sent again: a gap from the last check",
+        id, tenantV[tenantIx], lastP->value.s);
+
+  pthread_mutex_lock(&gapMutex);
+  if ((gapOpenV[tenantIx] == 0) || (lastGoodV[tenantIx] < gapOpenV[tenantIx]))
+    gapOpenV[tenantIx] = lastGoodV[tenantIx];
+  pthread_mutex_unlock(&gapMutex);
+}
+
+
+
+static int subscriptionCheckLd(CorAlloc* allocP, int selectionIx, int tenantIx)
+{
+  Selection*   selP   = &selectionV[selectionIx];
+  const char*  tenant = tenantV[tenantIx];
   BrokerAnswer answer;
   char         id[512];
   char         path[600];
@@ -518,6 +555,7 @@ static int subscriptionCheckLd(CorAlloc* allocP, int selectionIx, const char* te
             id, tenant, ((timesP != NULL) && (timesP->type == CorInt)) ? timesP->value.i : 0LL);
     }
   }
+  failureCheck(notificationP, tenantIx, selectionIx, 0, id);
 
   //
   // Renewed when less than three checks are left before it expires
@@ -840,6 +878,7 @@ static int v2Check(CorAlloc* allocP, int selectionIx, int tenantIx, int role)
   if ((failsP != NULL) && (failsP->type == CorInt) && (failsP->value.i > 0))
     COR_W("subscription %s (%s, tenant '%s'): the broker's last %lld notification(s) failed", v2IdV[tenantIx][selectionIx][role], description, tenant,
           failsP->value.i);
+  failureCheck(notificationP, tenantIx, selectionIx, role, v2IdV[tenantIx][selectionIx][role]);
 
   //
   // Renewed when less than three checks are left before it expires
@@ -895,7 +934,7 @@ static int subscriptionEnsure(CorAlloc* allocP, int selectionIx, int tenantIx)
 static int subscriptionCheck(CorAlloc* allocP, int selectionIx, int tenantIx)
 {
   if (selectionV[selectionIx].v2 == false)
-    return subscriptionCheckLd(allocP, selectionIx, tenantV[tenantIx]);
+    return subscriptionCheckLd(allocP, selectionIx, tenantIx);
 
   int rc = 1;
   for (int role = 0; role < 2; role++)
@@ -1203,6 +1242,7 @@ bool subsStart(void)
     gapOpenV[tIx]  = alive;      // 0: a first start, no gap
     lastGoodV[tIx] = now;
   }
+  startedAt = now;
 
   tenants = tenantN;
   pthread_mutex_unlock(&gapMutex);

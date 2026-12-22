@@ -33,6 +33,9 @@ cornus writes one:
   last check that found it to the first notification after it was created again;
 - **after a broker that did not answer at cornus's start** answers: cornus starts without its subscriptions and
   makes them at the first check the broker answers - the gap runs from cornus's start to the first notification;
+- **after the broker could not deliver a notification** - the broker could not reach cornus (the network, a wrong
+  `--notifyUrl`, a proxy down) while cornus runs: cornus learns it from the subscription's `notification.lastFailure`
+  at its next check, and the gap runs from the check before;
 - **after it refused a notification** - 503 (the journal full), 413 (over 16 MiB), 500 (the journal could not be
   written): from the first refused to the next notification taken in.
 
