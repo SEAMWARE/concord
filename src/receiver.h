@@ -1,5 +1,5 @@
-#ifndef CORNUS_RECEIVER_H_
-#define CORNUS_RECEIVER_H_
+#ifndef CONCORD_RECEIVER_H_
+#define CONCORD_RECEIVER_H_
 
 //
 // FILE            receiver.h - the notification listener
@@ -34,4 +34,4 @@ extern int      receiverGap(const char* tenant, int64_t gapFrom);
 
 extern int64_t  nowNs(void);
 
-#endif  // CORNUS_RECEIVER_H_
+#endif  // CONCORD_RECEIVER_H_

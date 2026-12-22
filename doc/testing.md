@@ -1,17 +1,17 @@
 # Testing
 
-cornus's tests run the real thing: a broker, cornus, the sinks, and checks on what ends up in them. Each starts a
+concord's tests run the real thing: a broker, concord, the sinks, and checks on what ends up in them. Each starts a
 throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, from a copy of the binary named
-`coraine-e2e` (so that a `killall coraine` on the machine does not take it), on port 1036, and cornus on 8668.
+`coraine-e2e` (so that a `killall coraine` on the machine does not take it), on port 1036, and concord on 8668.
 
     make test                         # all of them (test/run.sh)
     test/e2e-guarantees.sh <dir>      # one, its files in <dir>
 
 | test | what it forces and checks |
 |---|---|
-| `e2e-guarantees.sh` | **1** a create: a record per attribute. **2** an update: only the changed attribute. **3** the sink down while updates come: nothing written; back, exactly the records missed, none twice; `/health` shows the failures and the backlog, then neither. **4** cornus stopped, a change made, started: nothing written again, a gap, then every attribute. **5** a torn journal tail: cut, and the journal goes on. **6** the journal full: 503, and one gap when there is room again. **7** the broker down: no gap; back without the subscription: made again, one gap. **8** cornus started before the broker: it runs, subscribes when the broker comes, one gap **9** the broker cannot reach cornus (a relay in between, stopped): the failure seen at the next check, and a gap before the next change. |
-| `e2e-keys.sh` | two cornus instances (two sources) on one broker: the same changes, no key in common |
-| `e2e-stop.sh` | SIGTERM while four clients post notifications, each journal write held 300 ms: nothing in the history after a restart that was not answered 200 (a notification kept but left unanswered fails this), and every 200 in it; a second cornus on the same journal directory does not start |
+| `e2e-guarantees.sh` | **1** a create: a record per attribute. **2** an update: only the changed attribute. **3** the sink down while updates come: nothing written; back, exactly the records missed, none twice; `/health` shows the failures and the backlog, then neither. **4** concord stopped, a change made, started: nothing written again, a gap, then every attribute. **5** a torn journal tail: cut, and the journal goes on. **6** the journal full: 503, and one gap when there is room again. **7** the broker down: no gap; back without the subscription: made again, one gap. **8** concord started before the broker: it runs, subscribes when the broker comes, one gap **9** the broker cannot reach concord (a relay in between, stopped): the failure seen at the next check, and a gap before the next change. |
+| `e2e-keys.sh` | two concord instances (two sources) on one broker: the same changes, no key in common |
+| `e2e-stop.sh` | SIGTERM while four clients post notifications, each journal write held 300 ms: nothing in the history after a restart that was not answered 200 (a notification kept but left unanswered fails this), and every 200 in it; a second concord on the same journal directory does not start |
 | `e2e-v2.sh` | NGSIv2 subscriptions, against coraine (its `ngsiv2` plugin) and Orion (Docker): a record per attribute, the service path in each, a Relationship's target, a geo:json's geometry, the metadata; an update; the same id in another service path (Orion); an attribute deleted (coraine: a record; Orion: none, as [documented](brokers.md#ngsiv2)); an entity deleted; a restart finds both subscriptions by their description, one gap; a subscription deleted, one set inactive: back, a gap each; the same notification in two service paths and for two types: a record each (a key without them fails this); deletions with the builtin `dateDeleted`: `deletedAt` is the broker's time |
 | `e2e-parquet.sh` | the parquet sink beside jsonl: the same keys; each value in its typed column; several Relationship targets; the day partition; parquet down while jsonl goes on, then the same rows, none twice; timestamps with time zone, the same instants as jsonl's |
 | `e2e-kafka.sh` | the kafka sink: messages keyed by entity; Kafka paused past `--kafkaFlushTimeout` while updates come - none lost, a message twice counted (at least once) |
@@ -21,7 +21,7 @@ The parquet test runs where the parquet sink is built; the NGSIv2 test against O
 coraine where it has its `ngsiv2` API plugin (coraine's release image 0.11.1 has not: CI runs it against Orion
 only); the kafka test needs a Kafka on `localhost:9092`:
 
-    docker run -d --name cornus-kafka -p 9092:9092 apache/kafka:latest
+    docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
 
 Hidden options make the failures happen on demand: `--jsonlFailWhile <file>` and `--parquetFailWhile <file>` (the
 sink fails while the file exists), `--testJournalDelay <ms>` (each journal write held).
@@ -33,9 +33,9 @@ sink fails while the file exists), `--testJournalDelay <ms>` (each journal write
 - its output has been read against what each step claims.
 
 Every check of the table was shown to fail that way. A pull request that changes behaviour comes with its test, and
-says how it was seen to fail ([CONTRIBUTING](https://github.com/SEAMWARE/cornus/blob/main/CONTRIBUTING.md)).
+says how it was seen to fail ([CONTRIBUTING](https://github.com/SEAMWARE/concord/blob/main/CONTRIBUTING.md)).
 
 ## CI
 
-Every pull request builds cornus (release and C17) and the image, and runs the tests against coraine's release image;
+Every pull request builds concord (release and C17) and the image, and runs the tests against coraine's release image;
 `main` is protected by it.

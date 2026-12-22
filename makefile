@@ -4,11 +4,11 @@
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
 #
-# cornus - NGSI-LD history into data sinks
+# concord - NGSI-LD history into data sinks
 #
-#   make                 cornus and the sink plugins (in this directory: cornus, sinks/<name>.so)
+#   make                 concord and the sink plugins (in this directory: concord, sinks/<name>.so)
 #   make BUILD=debug     -g -O0 and the traces (COR_T)
-#   make install         $(PREFIX)/bin/cornus and $(PREFIX)/lib/cornus/sinks/*.so (PREFIX=/usr/local, DESTDIR for packaging)
+#   make install         $(PREFIX)/bin/concord and $(PREFIX)/lib/concord/sinks/*.so (PREFIX=/usr/local, DESTDIR for packaging)
 #   make c17             the C17 check (the arm64 nightly builds with gcc 13 and -std=c17)
 #   make test            the e2e tests (test/run.sh): coraine on the PATH
 #   make docs            the documentation site into html/ (mkdocs, as Read the Docs builds it: warnings fail)
@@ -17,8 +17,8 @@
 # Built on the cor-libs as coraine and corCep are: SIBLING checkouts (../corRest, ../corJson, ...) built there,
 # `-I..` and the archives linked by path. COR_LIBS=<dir> for checkouts elsewhere.
 #
-# A sink plugin links none of the cor-libs: it logs through the host (CornusSinkHost) and its options are plain
-# CorArg data. So the same .so loads in cornus and in coraine.
+# A sink plugin links none of the cor-libs: it logs through the host (ConcordSinkHost) and its options are plain
+# CorArg data. So the same .so loads in concord and in coraine.
 #
 CC          = gcc
 COR_LIBS   ?= ..
@@ -33,11 +33,11 @@ else
   OPT       = -O2
 endif
 
-CFLAGS      = $(OPT) -Wall -Werror -Wundef -Wno-format-truncation -fstack-protector-strong -Isink -I$(COR_LIBS) -MMD -MP -DCORNUS_PLUGIN_DIR='"$(PREFIX)/lib/cornus/sinks"' -DCORNUS_GIT_COMMIT='"$(GIT_COMMIT)"' $(EXTRA_CFLAGS)
+CFLAGS      = $(OPT) -Wall -Werror -Wundef -Wno-format-truncation -fstack-protector-strong -Isink -I$(COR_LIBS) -MMD -MP -DCONCORD_PLUGIN_DIR='"$(PREFIX)/lib/concord/sinks"' -DCONCORD_GIT_COMMIT='"$(GIT_COMMIT)"' $(EXTRA_CFLAGS)
 OBJDIR      = obj/$(BUILD)
 PICDIR      = obj/$(BUILD)-pic
 
-SOURCES     = src/cornus.c src/journal.c src/envelope.c src/receiver.c src/isoTime.c src/flatten.c src/sinks.c src/subs.c
+SOURCES     = src/concord.c src/journal.c src/envelope.c src/receiver.c src/isoTime.c src/flatten.c src/sinks.c src/subs.c
 OBJECTS     = $(SOURCES:src/%.c=$(OBJDIR)/%.o)
 
 #
@@ -54,7 +54,7 @@ COR_ARCHIVES = $(COR_LIBS)/corRest/libcorRest.a   \
 
 #
 # corRest's archive carries the HTTP server it was built with (COR_HTTP_SERVER): libmicrohttpd's, or corHttp's.
-# cornus serves with corHttp itself and uses only corRest's client, but the archive's server objects come along.
+# concord serves with corHttp itself and uses only corRest's client, but the archive's server objects come along.
 #
 COR_HTTP_SERVER ?= mhd
 ifeq ($(COR_HTTP_SERVER),mhd)
@@ -69,7 +69,7 @@ LIBS        = -Wl,--start-group $(COR_ARCHIVES) -Wl,--end-group $(HTTP_SERVER_LI
 # The sinks
 #
 SINKS       = jsonl kafka
-SINK_COMMON = sink/cornusRecordJson.c
+SINK_COMMON = sink/concordRecordJson.c
 KAFKA_LIBS  = $(shell pkg-config --libs rdkafka 2>/dev/null || echo -lrdkafka)
 
 #
@@ -80,9 +80,9 @@ ifneq ($(wildcard $(DUCKDB_DIR)/include/duckdb.h),)
   SINKS += parquet
 endif
 
-all: cornus $(SINKS:%=sinks/%.so)
+all: concord $(SINKS:%=sinks/%.so)
 
-cornus: $(OBJECTS) $(COR_ARCHIVES)
+concord: $(OBJECTS) $(COR_ARCHIVES)
 	$(CC) $(EXTRA_LDFLAGS) -o $@ $(OBJECTS) $(LIBS)
 
 $(OBJDIR)/%.o: src/%.c
@@ -93,15 +93,15 @@ $(PICDIR)/%.o: plugins/*/%.c
 	@mkdir -p $(PICDIR)
 	$(CC) $(CFLAGS) -fPIC -fvisibility=hidden -c $< -o $@
 
-$(PICDIR)/cornusRecordJson.o: sink/cornusRecordJson.c
+$(PICDIR)/concordRecordJson.o: sink/concordRecordJson.c
 	@mkdir -p $(PICDIR)
 	$(CC) $(CFLAGS) -fPIC -fvisibility=hidden -c $< -o $@
 
-sinks/jsonl.so: $(PICDIR)/jsonlSink.o $(PICDIR)/cornusRecordJson.o
+sinks/jsonl.so: $(PICDIR)/jsonlSink.o $(PICDIR)/concordRecordJson.o
 	@mkdir -p sinks
 	$(CC) $(EXTRA_LDFLAGS) -shared -o $@ $^
 
-sinks/kafka.so: $(PICDIR)/kafkaSink.o $(PICDIR)/cornusRecordJson.o
+sinks/kafka.so: $(PICDIR)/kafkaSink.o $(PICDIR)/concordRecordJson.o
 	@mkdir -p sinks
 	$(CC) $(EXTRA_LDFLAGS) -shared -o $@ $^ $(KAFKA_LIBS)
 
@@ -114,9 +114,9 @@ sinks/parquet.so: $(PICDIR)/parquetSink.o
 	$(CC) $(EXTRA_LDFLAGS) -shared -o $@ $^ -L$(DUCKDB_DIR)/lib -Wl,-rpath,$(DUCKDB_DIR)/lib -lduckdb
 
 install: all
-	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/cornus/sinks
-	cp -p cornus $(DESTDIR)$(PREFIX)/bin/cornus
-	cp -p $(SINKS:%=sinks/%.so) $(DESTDIR)$(PREFIX)/lib/cornus/sinks/
+	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/concord/sinks
+	cp -p concord $(DESTDIR)$(PREFIX)/bin/concord
+	cp -p $(SINKS:%=sinks/%.so) $(DESTDIR)$(PREFIX)/lib/concord/sinks/
 
 c17:
 	$(MAKE) BUILD=c17 EXTRA_CFLAGS="-std=c17 -D_GNU_SOURCE $(EXTRA_CFLAGS)" all
@@ -128,7 +128,7 @@ docs:
 	mkdocs build --strict
 
 clean:
-	rm -rf obj sinks cornus
+	rm -rf obj sinks concord
 
 .PHONY: test docs all install c17 clean
 

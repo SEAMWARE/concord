@@ -1,5 +1,5 @@
-#ifndef CORNUS_ISOTIME_H_
-#define CORNUS_ISOTIME_H_
+#ifndef CONCORD_ISOTIME_H_
+#define CONCORD_ISOTIME_H_
 
 //
 // FILE            isoTime.h - ISO 8601 DateTime text to nanoseconds and back
@@ -26,4 +26,4 @@
 extern int64_t  isoTimeParse(const char* s);
 extern char*    isoTimeRender(int64_t ns, char* buf, int bufLen);
 
-#endif  // CORNUS_ISOTIME_H_
+#endif  // CONCORD_ISOTIME_H_

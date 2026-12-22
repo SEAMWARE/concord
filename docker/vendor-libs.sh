@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# vendor-libs.sh - the cor-libs cornus builds on, staged into the Docker build context
+# vendor-libs.sh - the cor-libs concord builds on, staged into the Docker build context
 #
 # Each library is exported from its local clone with `git archive` - the committed tree, no .git, no build output,
 # no uncommitted work - into docker/vendor/<lib>.tar; MANIFEST.txt records the commit of each, and flags a clone
@@ -9,7 +9,7 @@
 #
 #   docker/vendor-libs.sh                     REF=HEAD: what each clone has committed on its current branch
 #   REF=origin/main docker/vendor-libs.sh     each library's main as last fetched
-#   docker build -f docker/Dockerfile -t cornus:local .
+#   docker build -f docker/Dockerfile -t concord:local .
 #
 # BASE: where the clones are (default ~/git).
 #

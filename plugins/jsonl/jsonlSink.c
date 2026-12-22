@@ -16,7 +16,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// For looking at what cornus makes of a broker's notifications, for tests, and for any tool that reads JSON
+// For looking at what concord makes of a broker's notifications, for tests, and for any tool that reads JSON
 // lines (Spark reads them too: spark.read.json). A batch is written and fdatasync'd before write returns 0.
 //
 #include <stdio.h>                       // snprintf
@@ -28,17 +28,17 @@
 
 #include "corArgs/CorArg.h"              // CorArg, CORARGS_END
 
-#include "CornusSink.h"                  // CornusSinkDriver, CornusRecord
-#include "cornusRecordJson.h"            // cornusRecordJson
+#include "ConcordSink.h"                  // ConcordSinkDriver, ConcordRecord
+#include "concordRecordJson.h"            // concordRecordJson
 
 
 
 typedef struct JsonlSink
 {
   char                   name[64];
-  const CornusSinkHost*  hostP;
+  const ConcordSinkHost*  hostP;
   int                    fd;
-  CornusJsonBuf          buf;
+  ConcordJsonBuf          buf;
 } JsonlSink;
 
 
@@ -49,7 +49,7 @@ static char* jsonlFailWhile = NULL;
 static CorArg jsonlArgV[] =
 {
   CORARGS_SEPARATOR("The jsonl sink"),
-  { "--jsonlFile",      NULL, CorArgString, (void*) &jsonlFile,      CorArgOpt, (void*) "/var/lib/cornus/records.jsonl", NULL, NULL, "the file the records are appended to, one JSON object per line" },
+  { "--jsonlFile",      NULL, CorArgString, (void*) &jsonlFile,      CorArgOpt, (void*) "/var/lib/concord/records.jsonl", NULL, NULL, "the file the records are appended to, one JSON object per line" },
   { "--jsonlFailWhile", NULL, CorArgString, (void*) &jsonlFailWhile, CorArgHid, NULL,                                    NULL, NULL, "tests: while this file exists every write fails (a sink that is down)" },
   CORARGS_END
 };
@@ -71,14 +71,14 @@ static void sinkLog(JsonlSink* sP, int severity, const char* funcName, int lineN
 //
 // jsonlInit -
 //
-static void* jsonlInit(const char* name, const CornusSinkHost* hostP)
+static void* jsonlInit(const char* name, const ConcordSinkHost* hostP)
 {
   JsonlSink* sP = calloc(1, sizeof(JsonlSink));
   char       msg[1200];
 
   snprintf(sP->name, sizeof(sP->name), "%s", name);
   sP->hostP = hostP;
-  cornusJsonBufInit(&sP->buf);
+  concordJsonBufInit(&sP->buf);
 
   sP->fd = open(jsonlFile, O_WRONLY | O_CREAT | O_APPEND, 0640);
   if (sP->fd < 0)
@@ -101,7 +101,7 @@ static void* jsonlInit(const char* name, const CornusSinkHost* hostP)
 //
 // jsonlWrite -
 //
-static int jsonlWrite(void* sinkP, const CornusRecord* recordV, int records)
+static int jsonlWrite(void* sinkP, const ConcordRecord* recordV, int records)
 {
   JsonlSink* sP = (JsonlSink*) sinkP;
   char       msg[512];
@@ -116,8 +116,8 @@ static int jsonlWrite(void* sinkP, const CornusRecord* recordV, int records)
   sP->buf.len = 0;
   for (int ix = 0; ix < records; ix++)
   {
-    cornusRecordJson(&sP->buf, &recordV[ix]);
-    cornusJsonNewline(&sP->buf);
+    concordRecordJson(&sP->buf, &recordV[ix]);
+    concordJsonNewline(&sP->buf);
   }
 
   //
@@ -165,7 +165,7 @@ static void jsonlClose(void* sinkP)
     close(sP->fd);
   }
 
-  cornusJsonBufRelease(&sP->buf);
+  concordJsonBufRelease(&sP->buf);
   free(sP);
 }
 
@@ -173,13 +173,13 @@ static void jsonlClose(void* sinkP)
 
 // -----------------------------------------------------------------------------
 //
-// sinkRegister - the one symbol cornus looks for
+// sinkRegister - the one symbol concord looks for
 //
-__attribute__((visibility("default"))) int sinkRegister(CornusSinkDriver* driverP)
+__attribute__((visibility("default"))) int sinkRegister(ConcordSinkDriver* driverP)
 {
   driverP->alias      = "jsonl";
   driverP->version    = "0.1.0";
-  driverP->abiVersion = CORNUS_SINK_ABI_VERSION;
+  driverP->abiVersion = CONCORD_SINK_ABI_VERSION;
   driverP->args       = jsonlArgV;
   driverP->init       = jsonlInit;
   driverP->write      = jsonlWrite;

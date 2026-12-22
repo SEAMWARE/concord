@@ -42,14 +42,14 @@
 
 #include "corArgs/CorArg.h"              // CorArg, CORARGS_END
 
-#include "CornusSink.h"                  // CornusSinkDriver, CornusRecord
+#include "ConcordSink.h"                  // ConcordSinkDriver, ConcordRecord
 
 
 
 typedef struct ParquetSink
 {
   char                   name[64];
-  const CornusSinkHost*  hostP;
+  const ConcordSinkHost*  hostP;
   duckdb_database        db;
   duckdb_connection      conn;
 } ParquetSink;
@@ -62,7 +62,7 @@ static char* parquetFailWhile = NULL;
 static CorArg parquetArgV[] =
 {
   CORARGS_SEPARATOR("The parquet sink"),
-  { "--parquetDir",       NULL, CorArgString, (void*) &parquetDir,       CorArgOpt, (void*) "/var/lib/cornus/parquet", NULL, NULL, "the directory the Parquet files go to, a sub-directory date=YYYY-MM-DD per day" },
+  { "--parquetDir",       NULL, CorArgString, (void*) &parquetDir,       CorArgOpt, (void*) "/var/lib/concord/parquet", NULL, NULL, "the directory the Parquet files go to, a sub-directory date=YYYY-MM-DD per day" },
   { "--parquetFailWhile", NULL, CorArgString, (void*) &parquetFailWhile, CorArgHid, NULL,                              NULL, NULL, "tests: while this file exists every write fails (a sink that is down)" },
   CORARGS_END
 };
@@ -126,7 +126,7 @@ static bool fileSync(const char* path)
 //
 // parquetInit -
 //
-static void* parquetInit(const char* name, const CornusSinkHost* hostP)
+static void* parquetInit(const char* name, const ConcordSinkHost* hostP)
 {
   ParquetSink* sP = calloc(1, sizeof(ParquetSink));
   char         msg[1200];
@@ -158,7 +158,7 @@ static void* parquetInit(const char* name, const CornusSinkHost* hostP)
   }
 
   //
-  // The times are kept as TIMESTAMP (UTC by cornus's word) and cast at the COPY: with the session in UTC the cast
+  // The times are kept as TIMESTAMP (UTC by concord's word) and cast at the COPY: with the session in UTC the cast
   // keeps the instant, and the files get TIMESTAMP WITH TIME ZONE
   //
   if ((sql(sP, "SET TimeZone = 'UTC'", __FUNCTION__, __LINE__) == false) ||
@@ -234,7 +234,7 @@ static void dayOf(int64_t ns, char* day)
 //
 // parquetWrite -
 //
-static int parquetWrite(void* sinkP, const CornusRecord* recordV, int records)
+static int parquetWrite(void* sinkP, const ConcordRecord* recordV, int records)
 {
   ParquetSink*    sP = (ParquetSink*) sinkP;
   char            msg[1200];
@@ -258,7 +258,7 @@ static int parquetWrite(void* sinkP, const CornusRecord* recordV, int records)
 
   for (int ix = 0; ix < records; ix++)
   {
-    const CornusRecord* rP = &recordV[ix];
+    const ConcordRecord* rP = &recordV[ix];
     char                day[11];
     char                key[17];
 
@@ -277,7 +277,7 @@ static int parquetWrite(void* sinkP, const CornusRecord* recordV, int records)
 
     duckdb_append_varchar(appender, day);
     duckdb_append_varchar(appender, key);
-    duckdb_append_varchar(appender, (rP->op == CornusOpUpdated) ? "updated" : (rP->op == CornusOpDeleted) ? "deleted" : "gap");
+    duckdb_append_varchar(appender, (rP->op == ConcordOpUpdated) ? "updated" : (rP->op == ConcordOpDeleted) ? "deleted" : "gap");
     appendText(appender, rP->source);
     appendText(appender, rP->tenant);
     appendText(appender, rP->servicePath);
@@ -287,12 +287,12 @@ static int parquetWrite(void* sinkP, const CornusRecord* recordV, int records)
     appendText(appender, rP->attrType);
     appendText(appender, rP->datasetId);
 
-    if (rP->valueKind == CornusValueNumber)   duckdb_append_double(appender, rP->valueNumber);   else duckdb_append_null(appender);
-    if (rP->valueKind == CornusValueInteger)  duckdb_append_int64(appender, rP->valueInteger);   else duckdb_append_null(appender);
-    if (rP->valueKind == CornusValueBool)     duckdb_append_bool(appender, rP->valueBool);       else duckdb_append_null(appender);
-    appendText(appender, (rP->valueKind == CornusValueText) ? rP->valueText : NULL);
-    appendText(appender, ((rP->valueKind == CornusValueJson) || (rP->valueKind == CornusValueObject)) ? rP->valueJson : NULL);
-    appendText(appender, (rP->valueKind == CornusValueObject) ? rP->valueText : NULL);
+    if (rP->valueKind == ConcordValueNumber)   duckdb_append_double(appender, rP->valueNumber);   else duckdb_append_null(appender);
+    if (rP->valueKind == ConcordValueInteger)  duckdb_append_int64(appender, rP->valueInteger);   else duckdb_append_null(appender);
+    if (rP->valueKind == ConcordValueBool)     duckdb_append_bool(appender, rP->valueBool);       else duckdb_append_null(appender);
+    appendText(appender, (rP->valueKind == ConcordValueText) ? rP->valueText : NULL);
+    appendText(appender, ((rP->valueKind == ConcordValueJson) || (rP->valueKind == ConcordValueObject)) ? rP->valueJson : NULL);
+    appendText(appender, (rP->valueKind == ConcordValueObject) ? rP->valueText : NULL);
 
     appendText(appender, rP->geometry);
     appendText(appender, rP->unitCode);
@@ -386,13 +386,13 @@ static void parquetClose(void* sinkP)
 
 // -----------------------------------------------------------------------------
 //
-// sinkRegister - the one symbol cornus looks for
+// sinkRegister - the one symbol concord looks for
 //
-__attribute__((visibility("default"))) int sinkRegister(CornusSinkDriver* driverP)
+__attribute__((visibility("default"))) int sinkRegister(ConcordSinkDriver* driverP)
 {
   driverP->alias      = "parquet";
   driverP->version    = "0.1.0";
-  driverP->abiVersion = CORNUS_SINK_ABI_VERSION;
+  driverP->abiVersion = CONCORD_SINK_ABI_VERSION;
   driverP->args       = parquetArgV;
   driverP->init       = parquetInit;
   driverP->write      = parquetWrite;

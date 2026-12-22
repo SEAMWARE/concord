@@ -1,16 +1,16 @@
 ---
 name: Bug report
-about: cornus did something it should not, or did not do something it should
+about: concord did something it should not, or did not do something it should
 labels: bug
 ---
 
-**cornus:** <!-- cornus --version -->
+**concord:** <!-- concord --version -->
 
 **The broker and its version:**
 
-**How cornus runs:** <!-- the options or CORNUS_* variables; the sinks -->
+**How concord runs:** <!-- the options or CONCORD_* variables; the sinks -->
 
-**What happened:** <!-- what cornus wrote, or did not - the records, the lines of its log around it -->
+**What happened:** <!-- what concord wrote, or did not - the records, the lines of its log around it -->
 
 **What you expected:**
 

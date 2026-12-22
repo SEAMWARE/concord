@@ -1,25 +1,25 @@
 # Quick start
 
-A broker, cornus, and the broker's history as Parquet files and JSON lines - with Docker Compose, from a clone of
+A broker, concord, and the broker's history as Parquet files and JSON lines - with Docker Compose, from a clone of
 this repository.
 
 ## 1. The image
 
-    git clone https://github.com/SEAMWARE/cornus.git && cd cornus
+    git clone https://github.com/SEAMWARE/concord.git && cd concord
     docker/vendor-libs.sh                                 # the cor-libs, from clones beside this one (BASE=~/git)
-    docker build -f docker/Dockerfile -t cornus:local .
+    docker build -f docker/Dockerfile -t concord:local .
 
-`docker/vendor-libs.sh` takes the libraries cornus is built on from local clones of the
+`docker/vendor-libs.sh` takes the libraries concord is built on from local clones of the
 [cor-libs](https://github.com/SEAMWARE-cor) (`corBase`, `corLog`, `corAlloc`, `corArgs`, `corTree`, `corJson`,
 `corHttp`, `corRest`); [Building from source](building.md) says how to get them.
 
-## 2. A broker and cornus
+## 2. A broker and concord
 
     docker compose -f docker/docker-compose.yml up -d
 
-This starts [coraine](https://coraine.readthedocs.io) on port 1026 and cornus on 8668. cornus subscribes to every
-entity of the broker (`type "*"`) and keeps the history in the volume `cornus-data`: Parquet files under
-`/var/lib/cornus/parquet`, JSON lines in `/var/lib/cornus/records.jsonl`. `BROKER_PORT` and `CORNUS_PORT_HOST`
+This starts [coraine](https://coraine.readthedocs.io) on port 1026 and concord on 8668. concord subscribes to every
+entity of the broker (`type "*"`) and keeps the history in the volume `concord-data`: Parquet files under
+`/var/lib/concord/parquet`, JSON lines in `/var/lib/concord/records.jsonl`. `BROKER_PORT` and `CONCORD_PORT_HOST`
 move the ports on the host.
 
     curl localhost:8668/health
@@ -39,7 +39,7 @@ move the ports on the host.
 
 The records, one per attribute per change - two for the create, one for the update (the location did not change):
 
-    docker compose -f docker/docker-compose.yml exec cornus cat /var/lib/cornus/records.jsonl
+    docker compose -f docker/docker-compose.yml exec concord cat /var/lib/concord/records.jsonl
 
     {"key":"eb795662b4bf99d4","op":"updated","source":"broker","entityId":"urn:ngsi-ld:Machine:M1","entityType":"Machine","attr":"temperature","attrType":"Property","value":20,"unitCode":"CEL",...}
     {"key":"0b46724b0fc966a7","op":"updated",...,"attr":"location","attrType":"GeoProperty","value":{"type":"Point","coordinates":[2.1,41.4]},"geometry":{...},...}
@@ -47,7 +47,7 @@ The records, one per attribute per change - two for the create, one for the upda
 
 The same in Parquet, read with [DuckDB](https://duckdb.org) (or Spark: `spark.read.parquet("history")`):
 
-    docker compose -f docker/docker-compose.yml cp cornus:/var/lib/cornus/parquet ./history
+    docker compose -f docker/docker-compose.yml cp concord:/var/lib/concord/parquet ./history
     duckdb -c "SELECT entityId, attr, valueInteger, unitCode, modifiedAt
                FROM read_parquet('history/*/*.parquet', hive_partitioning = true) ORDER BY modifiedAt"
 
@@ -61,14 +61,14 @@ The same in Parquet, read with [DuckDB](https://duckdb.org) (or Spark: `spark.re
 
 ## 5. Kafka too
 
-    CORNUS_SINKS=parquet,jsonl,kafka docker compose -f docker/docker-compose.yml --profile kafka up -d
+    CONCORD_SINKS=parquet,jsonl,kafka docker compose -f docker/docker-compose.yml --profile kafka up -d
 
-adds a Kafka and the kafka sink: each record a message on the topic `cornus.records`, keyed by the entity id. A sink
-added to a running cornus starts with the oldest notification the journal still holds.
+adds a Kafka and the kafka sink: each record a message on the topic `concord.records`, keyed by the entity id. A sink
+added to a running concord starts with the oldest notification the journal still holds.
 
 ## 6. Another broker
 
-cornus takes any NGSI-LD broker: set `CORNUS_BROKERURL` to it, and `CORNUS_NOTIFYURL` to the address at which the
-broker reaches cornus. [Installation](installation.md) has the rest.
+concord takes any NGSI-LD broker: set `CONCORD_BROKERURL` to it, and `CONCORD_NOTIFYURL` to the address at which the
+broker reaches concord. [Installation](installation.md) has the rest.
 
     docker compose -f docker/docker-compose.yml down        # -v also removes the volumes, the history with them

@@ -1,6 +1,6 @@
 # Brokers
 
-cornus talks to a broker only through the NGSI-LD API (ETSI GS CIM 009, now TS 104-175 and TS 104-176) - or
+concord talks to a broker only through the NGSI-LD API (ETSI GS CIM 009, now TS 104-175 and TS 104-176) - or
 NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be its source. What it uses of NGSI-LD:
 
 | | used for | without it |
@@ -12,8 +12,8 @@ NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be
 | `notification.sysAttrs` | `modifiedAt`, which tells a changed attribute from an unchanged one | every attribute of every notification is a record |
 | deletions notified with `urn:ngsi-ld:null` and `deletedAt` (TS 104-175, clause 10) | deletion records | |
 | `notification.endpoint.cooldown` | a short pause after a failed notification | the broker's own default pause, during which changes are not notified |
-| `entities: [{"type": "*"}]` | every entity, with one subscription | cornus subscribes to the broker's types (`GET /types`) and follows the list |
-| `expiresAt` | a cornus that is gone for good leaves no subscription behind | |
+| `entities: [{"type": "*"}]` | every entity, with one subscription | concord subscribes to the broker's types (`GET /types`) and follows the list |
+| `expiresAt` | a concord that is gone for good leaves no subscription behind | |
 | `NGSILD-Tenant` | tenants | the default tenant only |
 
 ## Tested with
@@ -23,12 +23,12 @@ NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be
 | [coraine](https://coraine.readthedocs.io) | 0.11.1 | every test of [Testing](testing.md); all of the table above; NGSIv2 with its `ngsiv2` API plugin |
 | [Orion](https://fiware-orion.readthedocs.io) | 4.5.0 | NGSIv2 (`e2e-v2.sh`) |
 
-Other brokers are not tested yet. A report of cornus with another broker - working or not - is welcome as a
-[GitHub issue](https://github.com/SEAMWARE/cornus/issues).
+Other brokers are not tested yet. A report of concord with another broker - working or not - is welcome as a
+[GitHub issue](https://github.com/SEAMWARE/concord/issues).
 
 ## NGSIv2
 
-With `--ngsi v2` (or a selection's `"ngsi": "v2"`), cornus subscribes through NGSIv2 ([Selections](selections.md#ngsiv2)).
+With `--ngsi v2` (or a selection's `"ngsi": "v2"`), concord subscribes through NGSIv2 ([Selections](selections.md#ngsiv2)).
 What it uses:
 
 | | used for |
@@ -55,5 +55,5 @@ A broker that speaks both APIs gives the complete history - every deletion, with
 
 ## coraine
 
-coraine is built on the same libraries as cornus, and is to load cornus's sinks as plugins of its own: the history
+coraine is built on the same libraries as concord, and is to load concord's sinks as plugins of its own: the history
 written by the broker itself, without notifications in between ([Roadmap](roadmap.md)).

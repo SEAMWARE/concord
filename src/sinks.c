@@ -27,7 +27,7 @@
 //          again make the same records.
 //
 // A plugin is <pluginDir>/<name>.so, exporting `sinkRegister`. It links no cor-lib: it logs through the host
-// (CornusSinkHost.log) and its options are plain CorArg data, added here with corArgsAdd.
+// (ConcordSinkHost.log) and its options are plain CorArg data, added here with corArgsAdd.
 //
 #include <stdio.h>                       // snprintf
 #include <stdlib.h>                      // malloc, free
@@ -44,8 +44,8 @@
 #include "corAlloc/corAllocBufferInit.h" // corAllocBufferInit
 #include "corAlloc/corAllocBufferReset.h"// corAllocBufferReset
 
-#include "CornusSink.h"                  // CornusSinkDriver, CornusRecord
-#include "cornus.h"                      // cornus
+#include "ConcordSink.h"                  // ConcordSinkDriver, ConcordRecord
+#include "concord.h"                      // concord
 #include "journal.h"                     // JournalReader, journalRead, journalCursor*, journalTrim
 #include "flatten.h"                     // flattenEntry, ChangeCache
 #include "isoTime.h"                     // isoTimeRender
@@ -61,7 +61,7 @@
 typedef struct Sink
 {
   char              name[64];
-  CornusSinkDriver  driver;
+  ConcordSinkDriver  driver;
   void*             state;            // what init returned
   pthread_t         tid;
   bool              started;
@@ -73,7 +73,7 @@ typedef struct Sink
   CorAlloc          alloc;
   char              allocBuf[64 * 1024];
 
-  CornusRecord*     recordV;          // the batch
+  ConcordRecord*     recordV;          // the batch
   int               records;
   int               recordSize;
 } Sink;
@@ -88,7 +88,7 @@ static pthread_mutex_t trimMutex = PTHREAD_MUTEX_INITIALIZER;
 
 // -----------------------------------------------------------------------------
 //
-// hostLog - CornusSinkHost.log
+// hostLog - ConcordSinkHost.log
 //
 static void hostLog(int severity, const char* sinkName, const char* fileName, int lineNo, const char* funcName, const char* msg)
 {
@@ -98,7 +98,7 @@ static void hostLog(int severity, const char* sinkName, const char* fileName, in
   corLogOut(fileName, lineNo, funcName, (severity == 'T') ? 'T' : severity, (severity == 'T') ? 20 : -1, "sink %s: %s", sinkName, msg);
 }
 
-static CornusSinkHost host = { CORNUS_SINK_ABI_VERSION, hostLog };
+static ConcordSinkHost host = { CONCORD_SINK_ABI_VERSION, hostLog };
 
 
 
@@ -134,7 +134,7 @@ bool sinksLoad(const char* sinkList, const char* pluginDir)
       return false;
     }
 
-    CornusSinkRegisterFunc registerF = (CornusSinkRegisterFunc) dlsym(handle, "sinkRegister");
+    ConcordSinkRegisterFunc registerF = (ConcordSinkRegisterFunc) dlsym(handle, "sinkRegister");
     if (registerF == NULL)
     {
       COR_E("the sink %s (%s) has no sinkRegister", name, path);
@@ -146,9 +146,9 @@ bool sinksLoad(const char* sinkList, const char* pluginDir)
     memset(sinkP, 0, sizeof(Sink));
     snprintf(sinkP->name, sizeof(sinkP->name), "%s", name);
 
-    if ((registerF(&sinkP->driver) != 0) || (sinkP->driver.abiVersion != CORNUS_SINK_ABI_VERSION))
+    if ((registerF(&sinkP->driver) != 0) || (sinkP->driver.abiVersion != CONCORD_SINK_ABI_VERSION))
     {
-      COR_E("the sink %s: registration failed, or built for sink ABI %d (this cornus: %d)", name, sinkP->driver.abiVersion, CORNUS_SINK_ABI_VERSION);
+      COR_E("the sink %s: registration failed, or built for sink ABI %d (this concord: %d)", name, sinkP->driver.abiVersion, CONCORD_SINK_ABI_VERSION);
       free(list);
       return false;
     }
@@ -169,14 +169,14 @@ bool sinksLoad(const char* sinkList, const char* pluginDir)
 //
 // recordAdd - FlattenRecordCb: a record into the sink's batch
 //
-static int recordAdd(const CornusRecord* recordP, void* ctx)
+static int recordAdd(const ConcordRecord* recordP, void* ctx)
 {
   Sink* sinkP = (Sink*) ctx;
 
   if (sinkP->records == sinkP->recordSize)
   {
     sinkP->recordSize = (sinkP->recordSize == 0) ? 1024 : sinkP->recordSize * 2;
-    sinkP->recordV    = realloc(sinkP->recordV, sinkP->recordSize * sizeof(CornusRecord));
+    sinkP->recordV    = realloc(sinkP->recordV, sinkP->recordSize * sizeof(ConcordRecord));
   }
 
   sinkP->recordV[sinkP->records++] = *recordP;
@@ -220,7 +220,7 @@ static void* deliver(void* argP)
 
   journalReaderInit(&reader, sinkP->cursor);
 
-  while (cornus.stopping == false)
+  while (concord.stopping == false)
   {
     corAllocBufferReset(&sinkP->alloc, true);
     sinkP->records = 0;
@@ -231,7 +231,7 @@ static void* deliver(void* argP)
     uint64_t end     = reader.offset;
     int      entries = 0;
 
-    while ((sinkP->records < cornus.batchRecords) && (cornus.stopping == false))
+    while ((sinkP->records < concord.batchRecords) && (concord.stopping == false))
     {
       char*    data;
       int      dataLen;
@@ -290,7 +290,7 @@ static void* deliver(void* argP)
       reader.offset = sinkP->cursor;
       __atomic_add_fetch(&sinkP->failures, 1, __ATOMIC_RELAXED);
 
-      for (int waited = 0; (waited < backoff) && (cornus.stopping == false); waited += 100)
+      for (int waited = 0; (waited < backoff) && (concord.stopping == false); waited += 100)
         usleep(100 * 1000);
 
       backoff = (backoff * 2 > 30000) ? 30000 : backoff * 2;
@@ -380,7 +380,7 @@ int sinksHealth(char* buf, int bufSize)
 
 // -----------------------------------------------------------------------------
 //
-// sinksStop - cornus.stopping is already set
+// sinksStop - concord.stopping is already set
 //
 void sinksStop(void)
 {

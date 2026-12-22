@@ -1,6 +1,6 @@
 # Design
 
-cornus is one process with a thread per job: the HTTP listener (corHttp's event loop), the journal writer, a
+concord is one process with a thread per job: the HTTP listener (corHttp's event loop), the journal writer, a
 delivery thread per sink, and the subscription checker.
 
 ```text
@@ -18,7 +18,7 @@ delivery thread per sink, and the subscription checker.
 `POST /notify/<source>` copies the body into an **envelope** - a version byte, the time it was received, the kind
 (`N` an NGSI-LD notification, `V` an NGSIv2 one, `G` a gap), the tenant (`NGSILD-Tenant`, or NGSIv2's `Fiware-Service`),
 the source, NGSIv2's service path (`Fiware-ServicePath`) - queues it, and suspends the connection. NGSIv2's come to
-`POST /notify/<source>/v2`, the URL cornus wrote into its NGSIv2 subscriptions. The connection is suspended:
+`POST /notify/<source>/v2`, the URL concord wrote into its NGSIv2 subscriptions. The connection is suspended:
 the event loop never waits for a disk. If the tenant has an open gap, a gap envelope is queued just before it.
 `GET /health` is answered on the loop.
 
@@ -72,7 +72,7 @@ change's time - the same every time the same change is made into a record.
 
 ## The subscriptions
 
-At start: each selection, for each tenant, is POSTed with cornus's id; 409 (it exists) is answered with a PATCH to
+At start: each selection, for each tenant, is POSTed with concord's id; 409 (it exists) is answered with a PATCH to
 what this run asks for. A broker that refuses one stops the start; a broker that does not answer does not.
 
 Then the **checker**, every `--checkInterval`: reads each subscription back, makes it again when it is gone, renews
@@ -91,8 +91,8 @@ accepted by then is reset by the kernel, unread; each sink finishes its write an
 
 ## Sinks as plugins
 
-A sink is a shared library that exports `sinkRegister`, which fills a `CornusSinkDriver` - its options, `init`,
-`write`, `close` (`sink/CornusSink.h`). The record is plain C data; a sink links none of the cor-libs, so the same
+A sink is a shared library that exports `sinkRegister`, which fills a `ConcordSinkDriver` - its options, `init`,
+`write`, `close` (`sink/ConcordSink.h`). The record is plain C data; a sink links none of the cor-libs, so the same
 `.so` can be loaded by another host - coraine, to come. [Writing a sink](writing-a-sink.md).
 
 ## Libraries

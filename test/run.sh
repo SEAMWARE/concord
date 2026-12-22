@@ -7,7 +7,7 @@
 #
 # Needs coraine on the PATH (each test runs a copy of it as its broker, on port 1036) and the ports 8668-8669 free.
 # The parquet test runs where sinks/parquet.so was built; the kafka test where a Kafka answers on localhost:9092 in
-# the docker container KAFKA_CONTAINER (default cornus-kafka); the NGSIv2 test runs against coraine (its ngsiv2 API
+# the docker container KAFKA_CONTAINER (default concord-kafka); the NGSIv2 test runs against coraine (its ngsiv2 API
 # plugin) and, where Docker runs, against Orion - otherwise each is skipped, and said so.
 #
 #   test/run.sh [workDir]        (default: a new directory under /tmp; each test's files in a sub-directory)
@@ -24,8 +24,8 @@ for t in guarantees keys stop v2 v2-orion parquet kafka; do
   if [ $t = parquet ] && [ ! -f "$here/../sinks/parquet.so" ]; then
     echo "=== e2e-$t: SKIPPED (no sinks/parquet.so - DuckDB not found at build time)"; continue
   fi
-  if [ $t = kafka ] && ! docker exec "${KAFKA_CONTAINER:-cornus-kafka}" true 2> /dev/null; then
-    echo "=== e2e-$t: SKIPPED (no Kafka container ${KAFKA_CONTAINER:-cornus-kafka})"; continue
+  if [ $t = kafka ] && ! docker exec "${KAFKA_CONTAINER:-concord-kafka}" true 2> /dev/null; then
+    echo "=== e2e-$t: SKIPPED (no Kafka container ${KAFKA_CONTAINER:-concord-kafka})"; continue
   fi
 
   if [ $t = v2-orion ] && ! docker info > /dev/null 2>&1; then

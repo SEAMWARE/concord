@@ -5,8 +5,8 @@ Snowflake, Flink.
 
 ## Next
 
-- **Filling gaps from the broker's history.** A gap record says when cornus may have missed changes; a broker with a
-  temporal API holds them. cornus is to ask it (`GET /ngsi-ld/v1/temporal/entities`, by `modifiedAt`, local) for the
+- **Filling gaps from the broker's history.** A gap record says when concord may have missed changes; a broker with a
+  temporal API holds them. concord is to ask it (`GET /ngsi-ld/v1/temporal/entities`, by `modifiedAt`, local) for the
   gap's time range and write what it finds, marking the gap filled.
 - **PostGIS sink** - the history as rows of a PostgreSQL table with a geometry column: QGIS and ArcGIS read it
   directly.
@@ -18,15 +18,15 @@ Snowflake, Flink.
 - **Metrics** - Prometheus `GET /metrics`: notifications taken, refused, records per sink, backlog, gaps.
 - **Credentials** - a token (or OAuth2 client credentials) toward the broker, for its subscriptions and the gap
   filling, so that both see what that identity may see; and a secret the broker sends with each notification
-  (`endpoint.receiverInfo`, TS 104-175), checked by cornus.
-- **More than one instance** - a cornus that takes over from another without a shared disk, or two that take the same
+  (`endpoint.receiverInfo`, TS 104-175), checked by concord.
+- **More than one instance** - a concord that takes over from another without a shared disk, or two that take the same
   notifications with the same keys. The design is open.
 
 ## Then
 
-- **The sink interface as a library of its own**, shared with the coraine broker, which is to load cornus's sinks:
+- **The sink interface as a library of its own**, shared with the coraine broker, which is to load concord's sinks:
   the history written by the broker itself, without notifications.
-- **MQTT notifications** - cornus as an MQTT subscriber, for brokers that notify over MQTT (TS 104-243).
+- **MQTT notifications** - concord as an MQTT subscriber, for brokers that notify over MQTT (TS 104-243).
 - **Snowflake** - through its Kafka connector today; a sink of its own (Snowpipe Streaming) if that is asked for.
 - **Packages** - `.deb` packages and multi-architecture images (amd64, arm64), as coraine has.
 - **A sink added later from the journal's end** - an option for a new sink to start with what comes next, not with
@@ -35,4 +35,4 @@ Snowflake, Flink.
 ## Not planned
 
 - **Transforming records** (renaming, aggregating, filtering by value): that is for what reads the history - Spark,
-  Flink, a database. cornus keeps the history as the broker told it.
+  Flink, a database. concord keeps the history as the broker told it.

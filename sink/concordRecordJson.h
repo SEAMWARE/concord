@@ -1,8 +1,8 @@
-#ifndef CORNUS_SINK_CORNUSRECORDJSON_H_
-#define CORNUS_SINK_CORNUSRECORDJSON_H_
+#ifndef CONCORD_SINK_CONCORDRECORDJSON_H_
+#define CONCORD_SINK_CONCORDRECORDJSON_H_
 
 //
-// FILE            cornusRecordJson.h - a CornusRecord as one line of JSON
+// FILE            concordRecordJson.h - a ConcordRecord as one line of JSON
 //
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
@@ -20,32 +20,32 @@
 // limitations under the License.
 //
 // For the sinks that carry text: the jsonl file, the Kafka message value. Compiled into each such plugin (a
-// plugin links no library of cornus's). Members that are absent are left out; times are ISO 8601, UTC, to the
+// plugin links no library of concord's). Members that are absent are left out; times are ISO 8601, UTC, to the
 // microsecond; the key is 16 hex digits.
 //
-#include "CornusSink.h"                  // CornusRecord
+#include "ConcordSink.h"                  // ConcordRecord
 
 
 
 //
-// CornusJsonBuf - a growing buffer (malloc'd)
+// ConcordJsonBuf - a growing buffer (malloc'd)
 //
-typedef struct CornusJsonBuf
+typedef struct ConcordJsonBuf
 {
   char*  buf;
   int    len;
   int    size;
-} CornusJsonBuf;
+} ConcordJsonBuf;
 
-extern void  cornusJsonBufInit(CornusJsonBuf* bP);
-extern void  cornusJsonBufRelease(CornusJsonBuf* bP);
+extern void  concordJsonBufInit(ConcordJsonBuf* bP);
+extern void  concordJsonBufRelease(ConcordJsonBuf* bP);
 
 //
-// cornusRecordJson - the record appended to bP, without a newline
+// concordRecordJson - the record appended to bP, without a newline
 //
-extern void  cornusRecordJson(CornusJsonBuf* bP, const CornusRecord* recP);
-extern void  cornusJsonNewline(CornusJsonBuf* bP);
+extern void  concordRecordJson(ConcordJsonBuf* bP, const ConcordRecord* recP);
+extern void  concordJsonNewline(ConcordJsonBuf* bP);
 
-extern const char* cornusOpName(CornusOp op);
+extern const char* concordOpName(ConcordOp op);
 
-#endif  // CORNUS_SINK_CORNUSRECORDJSON_H_
+#endif  // CONCORD_SINK_CONCORDRECORDJSON_H_

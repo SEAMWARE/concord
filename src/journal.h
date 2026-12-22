@@ -1,5 +1,5 @@
-#ifndef CORNUS_JOURNAL_H_
-#define CORNUS_JOURNAL_H_
+#ifndef CONCORD_JOURNAL_H_
+#define CONCORD_JOURNAL_H_
 
 //
 // FILE            journal.h - the on-disk journal: what the broker was told is safe
@@ -74,4 +74,4 @@ extern int       journalCursorSave(const char* name, uint64_t offset);
 //
 extern void      journalTrim(uint64_t offset);
 
-#endif  // CORNUS_JOURNAL_H_
+#endif  // CONCORD_JOURNAL_H_

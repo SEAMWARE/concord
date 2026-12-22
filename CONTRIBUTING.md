@@ -1,6 +1,6 @@
-# Contributing to cornus
+# Contributing to concord
 
-Thanks for looking at cornus. These guidelines exist to make it obvious where help
+Thanks for looking at concord. These guidelines exist to make it obvious where help
 is useful and under what terms contributions are accepted.
 
 ## Ground rules & expectations
@@ -27,14 +27,14 @@ right to submit it under the Apache License 2.0, and you grant that licence to t
 project. The signed CLA above is what records this. Nothing is merged without it.
 
 The two agreements are FIWARE's harmonized Contributor License Agreements (Harmony,
-Version 1.0) with their blanks filled in for cornus; the other party ("We" or "Us") is
+Version 1.0) with their blanks filled in for concord; the other party ("We" or "Us") is
 Seamless Middleware Technologies, S.L. (Seamware).
 
 - **[Individual CLA](CLA-individual.md)** - every person who opens a pull request,
   signed with the comment above.
 - **[Entity CLA](CLA-entity.md)** - a company or other organisation whose employees
   or contractors contribute on its behalf: signed by someone who can bind it, and sent
-  by email to **coraine-support@seamware.com** (Seamware's one support address, for coraine and cornus). One signature covers all its contributions.
+  by email to **coraine-support@seamware.com** (Seamware's one support address, for coraine and concord). One signature covers all its contributions.
 
 ### Work you do not own
 
@@ -46,8 +46,8 @@ own copyright and licence notices.
 
 ## How to contribute
 
-Search the [issues](https://github.com/SEAMWARE/cornus/issues) and
-[pull requests](https://github.com/SEAMWARE/cornus/pulls) first — someone may have
+Search the [issues](https://github.com/SEAMWARE/concord/issues) and
+[pull requests](https://github.com/SEAMWARE/concord/pulls) first — someone may have
 raised the same idea.
 
 - **Minor contribution** (a bug fix): open a pull request.
@@ -63,7 +63,7 @@ request - as a file of its own in [`changelog.d/`](changelog.d/README.md), not a
 
 ## Code style
 
-C style for the whole stack — the Cor-Libs, coraine and cornus — is one
+C style for the whole stack — the Cor-Libs, coraine and concord — is one
 document: [`STYLE_GUIDE.md`](https://github.com/SEAMWARE-cor/corLibs/blob/main/STYLE_GUIDE.md)
 in the `corLibs` umbrella. It covers includes, layout, naming, the corAlloc arenas,
 the corTree rules and the concurrency invariants.
@@ -73,7 +73,7 @@ there because something went wrong without it, and most of them say what.
 
 ## Building and testing
 
-Building cornus is described in [`doc/building.md`](./doc/building.md), the tests in
+Building concord is described in [`doc/building.md`](./doc/building.md), the tests in
 [`doc/testing.md`](./doc/testing.md).
 
 Two rules matter more than the rest:
@@ -92,7 +92,7 @@ not built yet, what is deferred by design, and why. It is the honest answer to "
 
 ## Reporting a bug
 
-Open a [GitHub issue](https://github.com/SEAMWARE/cornus/issues) with cornus's version
-(`cornus --version`), the broker and its version, the options cornus runs with, what it
+Open a [GitHub issue](https://github.com/SEAMWARE/concord/issues) with concord's version
+(`concord --version`), the broker and its version, the options concord runs with, what it
 wrote (or did not) and what you expected - and the lines of its log around it. A failing
 test is the most useful bug report there is.

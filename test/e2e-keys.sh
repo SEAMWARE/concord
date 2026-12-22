@@ -5,7 +5,7 @@
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
 #
-# Two cornus instances on one broker, as --source a and --source b: the same notifications, the same times. Their
+# Two concord instances on one broker, as --source a and --source b: the same notifications, the same times. Their
 # records must have different keys - a reader that removes duplicates by key would otherwise drop one source's
 # history. (Two brokers holding the same data with the same system times - copied with them - are the real case.)
 #
@@ -37,9 +37,9 @@ for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; 
 pids=""
 for s in a b; do
   port=$([ $s = a ] && echo 8668 || echo 8669)
-  "$here/cornus" --brokerUrl http://localhost:$brokerPort --port $port --notifyUrl http://localhost:$port --source $s \
+  "$here/concord" --brokerUrl http://localhost:$brokerPort --port $port --notifyUrl http://localhost:$port --source $s \
                  --journalDir "$work/journal-$s" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/records-$s.jsonl" \
-                 --logDir "$work/log${s^^}" > "$work/cornus-$s.out" 2>&1 &
+                 --logDir "$work/log${s^^}" > "$work/concord-$s.out" 2>&1 &
   pids="$pids $!"
   for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$port/health && break; sleep 0.1; done
 done

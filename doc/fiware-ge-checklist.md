@@ -1,6 +1,6 @@
 # FIWARE Generic Enabler - compliance checklist
 
-cornus is a candidate FIWARE Generic Enabler in the **Core Context Management** chapter, with the context-data
+concord is a candidate FIWARE Generic Enabler in the **Core Context Management** chapter, with the context-data
 connectors (Draco, Cosmos, QuantumLeap). This page tracks the requirements of
 [FIWARE/contribution-requirements](https://github.com/FIWARE/contribution-requirements) against the repository, in
 the FIWARE Foundation's (FF) order: **New GE** (the bar for acceptance as Incubated), **Incubated** (expected within
@@ -16,18 +16,18 @@ Last verified against the repository: **2026-12-21**.
 |---|---|---|
 | Presented to the TSC for candidature, accepted into a Chapter | ⛔ | Core Context Management, beside Draco, Cosmos and QuantumLeap |
 | Shows how it integrates within the FIWARE architecture | ✅ | [Architecture fit](#architecture-fit) below |
-| Signed harmonized Entity CLA; `CONTRIBUTING.md` holds the CLA templates | ✅ | [`CLA-individual.md`](https://github.com/SEAMWARE/cornus/blob/main/CLA-individual.md), [`CLA-entity.md`](https://github.com/SEAMWARE/cornus/blob/main/CLA-entity.md) - the Harmony HA-CLA-I/E 1.0 texts filled in for cornus, linked from `CONTRIBUTING.md` |
-| Codebase available on GitHub | ✅ | [`github.com/SEAMWARE/cornus`](https://github.com/SEAMWARE/cornus), public |
+| Signed harmonized Entity CLA; `CONTRIBUTING.md` holds the CLA templates | ✅ | [`CLA-individual.md`](https://github.com/SEAMWARE/concord/blob/main/CLA-individual.md), [`CLA-entity.md`](https://github.com/SEAMWARE/concord/blob/main/CLA-entity.md) - the Harmony HA-CLA-I/E 1.0 texts filled in for concord, linked from `CONTRIBUTING.md` |
+| Codebase available on GitHub | ✅ | [`github.com/SEAMWARE/concord`](https://github.com/SEAMWARE/concord), public |
 | Appropriate open-source licence | ✅ | Apache 2.0, `LICENSE`, an SPDX line in every source file |
 | Instantiable directly in a running state, without referring to other dependent technologies | ✅ | one process; with the `parquet` or `jsonl` sink it needs nothing but a broker and a directory. `docker compose -f docker/docker-compose.yml up` runs it with a broker ([Quick start](quick-start.md)) |
 | `Dockerfile` in the codebase | ✅ | `docker/Dockerfile`, `docker/docker-compose.yml` |
 | Basic documentation in Markdown, complete enough for usage | ✅ | `doc/`, built by MkDocs |
 | - a Quick Start guide | ✅ | [Quick start](quick-start.md) |
 | - Admin installation: standalone with configuration files | ✅ | [Installation](installation.md) - and a systemd unit with an environment file |
-| - Admin installation: Docker / docker-compose with `ENV` variables | ✅ | same; every option is a `CORNUS_<OPTION>` variable, a secret a `_FILE` one |
-| - Developer documentation: how to use the API programmatically | ✅ | cornus's API is NGSI-LD's notification endpoint and `GET /health` ([Design](design.md), [Operating](operations.md)); its programmatic interface is the sink plugin's: [Writing a sink](writing-a-sink.md) |
+| - Admin installation: Docker / docker-compose with `ENV` variables | ✅ | same; every option is a `CONCORD_<OPTION>` variable, a secret a `_FILE` one |
+| - Developer documentation: how to use the API programmatically | ✅ | concord's API is NGSI-LD's notification endpoint and `GET /health` ([Design](design.md), [Operating](operations.md)); its programmatic interface is the sink plugin's: [Writing a sink](writing-a-sink.md) |
 | - User documentation: the GUI | n/a | there is no GUI |
-| - API specification | ✅ | cornus consumes NGSI-LD notifications (TS 104-175, clause 10; ETSI's OpenAPI on ETSI Forge); its own `GET /health` and the record are specified in [Operating](operations.md) and [The record](records.md) |
+| - API specification | ✅ | concord consumes NGSI-LD notifications (TS 104-175, clause 10; ETSI's OpenAPI on ETSI Forge); its own `GET /health` and the record are specified in [Operating](operations.md) and [The record](records.md) |
 | Stateful component: state persisted between instantiations, no manual set-up | ✅ | the journal directory - a volume in the image ([Installation](installation.md#state)) |
 | Commitment to complete the remaining Incubated requirements | ✅ | this page |
 
@@ -35,10 +35,10 @@ Last verified against the repository: **2026-12-21**.
 
 | Item | State | Value |
 |---|---|---|
-| URLs of the repositories holding the code base | ⛔ | `SEAMWARE/cornus`, and the cor-libs it builds on: `SEAMWARE-cor/corBase`, `corLog`, `corAlloc`, `corArgs`, `corTree`, `corJson`, `corHttp`, `corRest` |
+| URLs of the repositories holding the code base | ⛔ | `SEAMWARE/concord`, and the cor-libs it builds on: `SEAMWARE-cor/corBase`, `corLog`, `corAlloc`, `corArgs`, `corTree`, `corJson`, `corHttp`, `corRest` |
 | Version of the first catalogue release, a real tag | ⚠️ | 0.1.0, not tagged yet |
 | Location of the official `Dockerfile` | ✅ | `docker/Dockerfile` |
-| URL of the documentation, Read the Docs | ⛔ | `https://cornus.readthedocs.io` - the project is not created yet |
+| URL of the documentation, Read the Docs | ⛔ | `https://fiware-concord.readthedocs.io` - the project is not created yet |
 | Owner / caretaker | ✅ | Ken Zangelin |
 | Elevator pitch, "What is?", "Why use?" | ✅ | below |
 
@@ -46,22 +46,22 @@ Last verified against the repository: **2026-12-21**.
 
 **Elevator pitch:**
 
-> cornus keeps the history of any NGSI-LD broker - every change, as flat records in Kafka, Parquet or JSON lines,
+> concord keeps the history of any NGSI-LD broker - every change, as flat records in Kafka, Parquet or JSON lines,
 > with nothing lost once it is taken and every gap written down.
 
-**What is cornus?**
+**What is concord?**
 
-> cornus is a context-data connector of the Core Context Management chapter: it subscribes to an NGSI-LD broker
+> concord is a context-data connector of the Core Context Management chapter: it subscribes to an NGSI-LD broker
 > through the standard API - any broker - and turns every change it is notified of into records, one per attribute
-> instance per change, for data sinks. A notification is answered only once it is on disk in cornus's journal, and
-> each sink moves on only when its write is durable; where the history may have a hole - cornus down, a subscription
+> instance per change, for data sinks. A notification is answered only once it is on disk in concord's journal, and
+> each sink moves on only when its write is durable; where the history may have a hole - concord down, a subscription
 > lost, a notification refused - a gap record says so, with its start and end. Kafka, Parquet and JSON-lines sinks
 > come with it; a sink is a plugin with a small C interface. It is one process, written in C on the libraries of the
 > coraine broker.
 
-**Why use cornus?**
+**Why use concord?**
 
-> Because a history that silently misses changes is worse than none: nobody knows which numbers to trust. cornus
+> Because a history that silently misses changes is worse than none: nobody knows which numbers to trust. concord
 > says exactly what it has - every change it took, every gap it could not avoid, and a key per change that makes
 > duplicates harmless - and puts it where the analytics already are: Kafka for Spark, Flink and Snowflake, Parquet
 > for Spark, DuckDB and a data lake. It needs nothing from the broker beyond NGSI-LD subscriptions, nothing to run
@@ -70,7 +70,7 @@ Last verified against the repository: **2026-12-21**.
 ## Architecture fit
 
 - **Chapter: Core Context Management**, with the connectors that persist context history - Draco, Cosmos,
-  QuantumLeap. cornus is one of them: it makes the history of what a broker holds and puts it in third-party
+  QuantumLeap. concord is one of them: it makes the history of what a broker holds and puts it in third-party
   storage.
 - **Northbound**, it is an NGSI-LD **subscriber**: any broker of the chapter - coraine, Orion-LD, Scorpio, Stellio -
   is its source, through subscriptions it creates and keeps, and notifications over HTTP. It subscribes through
@@ -83,10 +83,10 @@ Last verified against the repository: **2026-12-21**.
 ```text
   applications · IoT Agents ──NGSI-LD──▶ NGSI-LD broker (any: coraine, Orion-LD, Scorpio, Stellio)
                                                 │
-                                                │ notifications (subscriptions cornus creates and keeps)
+                                                │ notifications (subscriptions concord creates and keeps)
                                                 ▼
                          ┌──────────────────────────────────────────────┐
-                         │ cornus                                       │
+                         │ concord                                       │
                          │   receiver → journal (disk) → records        │
                          │   sinks (plugins): kafka · parquet · jsonl   │
                          └───────┬──────────────────┬───────────────────┘
@@ -106,7 +106,7 @@ Last verified against the repository: **2026-12-21**.
 | Read the Docs styled with the FIWARE and chapter CSS | ✅ | `fiware_readthedocs.css` in `mkdocs.yml`; the chapter badge on the [home page](index.md) |
 | Automatic documentation generation | ✅ | `mkdocs.yml` + `.readthedocs.yaml`; the option tables generated from the source (`tools/optionsTable.py`, checked in CI) |
 | Analytics for the Read the Docs portal | ⚠️ | with the Read the Docs project |
-| Docker image in FIWARE's Docker Hub / quay.io | ⛔ | `quay.io/seamware/cornus` to be created; FIWARE's copy is a FF step |
+| Docker image in FIWARE's Docker Hub / quay.io | ⛔ | `quay.io/seamware/concord` to be created; FIWARE's copy is a FF step |
 | Roadmap available and linked from FIWARE's | ✅ / ⛔ | [Roadmap](roadmap.md); the link is the FF's |
 | Release schedule aligned with FIWARE's | ⛔ | once in the Catalogue |
 | Access for the FIWARE monitoring tool | ⛔ | FF |
@@ -130,8 +130,8 @@ Last verified against the repository: **2026-12-21**.
 | README - badges: chapter, licence, docs, support, CI | ✅ | the docs and container badges resolve once Read the Docs and quay.io exist |
 | Documentation in Markdown | ✅ | |
 | Repository description and topics | ✅ | |
-| Configurable through environment variables | ✅ | `CORNUS_<OPTION>` for every option |
-| No fixed ports in the image | ✅ | `--port` / `CORNUS_PORT` |
+| Configurable through environment variables | ✅ | `CONCORD_<OPTION>` for every option |
+| No fixed ports in the image | ✅ | `--port` / `CONCORD_PORT` |
 | Security policy | ✅ | `SECURITY.md`; GitHub private vulnerability reporting on |
 | Contributing guide, code of conduct, changelog | ✅ | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` with `changelog.d/` |
 | Issue and pull-request templates | ✅ | `.github/` |

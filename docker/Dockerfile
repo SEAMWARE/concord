@@ -1,12 +1,12 @@
 #
-# cornus - NGSI-LD history from any broker into data sinks
+# concord - NGSI-LD history from any broker into data sinks
 #
 #   docker/vendor-libs.sh                                  (the cor-libs, from the local clones)
-#   docker build -f docker/Dockerfile -t cornus:local .
-#   docker run -e CORNUS_BROKERURL=http://broker:1026 -e CORNUS_SINKS=parquet -v cornus:/var/lib/cornus cornus:local
+#   docker build -f docker/Dockerfile -t concord:local .
+#   docker run -e CONCORD_BROKERURL=http://broker:1026 -e CONCORD_SINKS=parquet -v concord:/var/lib/concord concord:local
 #
-# Every option is an environment variable: CORNUS_<OPTION> (doc/options.md). The image runs as user 8668, keeps
-# its journal and the files of the file sinks in the volume /var/lib/cornus, and listens on 8668 (CORNUS_PORT).
+# Every option is an environment variable: CONCORD_<OPTION> (doc/options.md). The image runs as user 8668, keeps
+# its journal and the files of the file sinks in the volume /var/lib/concord, and listens on 8668 (CONCORD_PORT).
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -34,7 +34,7 @@ RUN set -eux; \
     ldconfig
 
 #
-# The cor-libs, as docker/vendor-libs.sh staged them, built side by side - cornus finds them at ..
+# The cor-libs, as docker/vendor-libs.sh staged them, built side by side - concord finds them at ..
 #
 WORKDIR /src
 COPY docker/vendor/ /tmp/vendor/
@@ -45,12 +45,12 @@ RUN set -eux; \
       make -C /src/$lib -j"$(nproc)" all; \
     done
 
-COPY . /src/cornus
-WORKDIR /src/cornus
+COPY . /src/concord
+WORKDIR /src/concord
 ARG GIT_COMMIT=unknown
 RUN make -j"$(nproc)" GIT_COMMIT=${GIT_COMMIT} \
  && make install PREFIX=/usr/local \
- && cornus --version
+ && concord --version
 
 
 FROM ${BASE_IMAGE}
@@ -60,26 +60,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates libmicrohttpd12t64 libssl3t64 zlib1g librdkafka1 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /usr/local/bin/cornus           /usr/local/bin/cornus
-COPY --from=builder /usr/local/lib/cornus/          /usr/local/lib/cornus/
+COPY --from=builder /usr/local/bin/concord           /usr/local/bin/concord
+COPY --from=builder /usr/local/lib/concord/          /usr/local/lib/concord/
 COPY --from=builder /usr/local/lib/libduckdb.so     /usr/local/lib/libduckdb.so
-COPY docker/cornus-health                           /usr/local/bin/cornus-health
-RUN ldconfig && cornus --version
+COPY docker/concord-health                           /usr/local/bin/concord-health
+RUN ldconfig && concord --version
 
-RUN groupadd --system --gid 8668 cornus \
- && useradd --system --uid 8668 --gid 8668 --home-dir /var/lib/cornus --no-create-home cornus \
- && mkdir -p /var/lib/cornus \
- && chown 8668:8668 /var/lib/cornus
+RUN groupadd --system --gid 8668 concord \
+ && useradd --system --uid 8668 --gid 8668 --home-dir /var/lib/concord --no-create-home concord \
+ && mkdir -p /var/lib/concord \
+ && chown 8668:8668 /var/lib/concord
 
 USER 8668:8668
-VOLUME /var/lib/cornus
+VOLUME /var/lib/concord
 EXPOSE 8668
 
 #
 # Logs to stdout (docker logs) as well as the file
 #
-ENV CORNUS_LOGTOSCREEN=true \
-    CORNUS_LOGDIR=/var/lib/cornus
+ENV CONCORD_LOGTOSCREEN=true \
+    CONCORD_LOGDIR=/var/lib/concord
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/usr/local/bin/cornus-health"]
-ENTRYPOINT ["/usr/local/bin/cornus"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/usr/local/bin/concord-health"]
+ENTRYPOINT ["/usr/local/bin/concord"]
