@@ -8,6 +8,7 @@ NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be
 | `POST /subscriptions` with an `id`, `409` for an id that exists | creating its subscriptions, and finding them again after a restart | each restart makes new subscriptions; the old ones expire (`expiresAt`) |
 | `PATCH /subscriptions/{id}` | bringing an existing subscription up to what this run asks for | |
 | `GET /subscriptions/{id}`, `404` when gone | the checks: a subscription lost is made again, with a gap | a lost subscription is not noticed |
+| `notification.lastFailure` in the subscription | a notification the broker could not deliver: a gap | such a notification is a hole with no gap record |
 | `notificationTrigger` `entityCreated`, `entityUpdated`, `entityDeleted` | every change, deletions included | the broker's default: attribute creations and updates only - no deletions in the history |
 | `notification.sysAttrs` | `modifiedAt`, which tells a changed attribute from an unchanged one | every attribute of every notification is a record |
 | deletions notified with `urn:ngsi-ld:null` and `deletedAt` (TS 104-175, clause 10) | deletion records | |
@@ -20,7 +21,7 @@ NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be
 
 | broker | version | |
 |---|---|---|
-| [coraine](https://coraine.readthedocs.io) | 0.11.1 | every test of [Testing](testing.md); all of the table above; NGSIv2 with its `ngsiv2` API plugin |
+| [coraine](https://coraine.readthedocs.io) | 0.11.1, and its build of 2026-12-22 (`0.11.1-post-2026-12-22-58341824`) for NGSIv2 | every test of [Testing](testing.md); all of the table above; NGSIv2 with its `ngsiv2` API plugin |
 | [Orion](https://fiware-orion.readthedocs.io) | 4.5.0 | NGSIv2 (`e2e-v2.sh`) |
 
 Other brokers are not tested yet. A report of concord with another broker - working or not - is welcome as a
@@ -34,7 +35,7 @@ What it uses:
 | | used for |
 |---|---|
 | `POST /v2/subscriptions`, the id in `Location`; `GET /v2/subscriptions` | creating its subscriptions, and finding them again after a restart (by `description`) |
-| `PATCH` and `GET /v2/subscriptions/{id}` | bringing them up to date; the checks: gone, not `active`, `failsCounter`, `expires` |
+| `PATCH` and `GET /v2/subscriptions/{id}` | bringing them up to date; the checks: gone, not `active`, `lastFailure` (a gap), `failsCounter`, `expires` |
 | `condition.alterationTypes` | changes (`entityCreate`, `entityChange`) and deletions (`entityDelete`) apart |
 | the builtin metadata `dateCreated`, `dateModified`, `actionType` | the times, and a changed attribute from an unchanged one |
 | the builtin attribute `alterationType` | an entity deletion |
@@ -42,12 +43,12 @@ What it uses:
 
 What the two tested brokers notify:
 
-| | coraine 0.11.1 (`ngsiv2` plugin) | Orion 4.5.0 |
+| | coraine 2026-12-22 build (`ngsiv2` plugin) | Orion 4.5.0 |
 |---|---|---|
 | an attribute created, updated | yes | yes |
 | an attribute deleted | `actionType` `delete`: a deletion record | not named: **no record** - the history from Orion has no attribute deletions |
 | an entity deleted | yes | yes |
-| the time of a deletion (`dateDeleted`) | no: timed at arrival | no: timed at arrival |
+| the time of a deletion (`dateDeleted`) | yes: `deletedAt` is the broker's | no: timed at arrival |
 | the same id in two types or service paths | refused: one entity per id | two entities |
 | entity ids | URIs only | any NGSIv2 id |
 
