@@ -19,8 +19,8 @@ throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, fr
 | `e2e-jsonl.sh` | a create, an update, deletions - the records printed, to look at |
 
 The parquet test runs where the parquet sink is built; the NGSIv2 test against Orion where Docker runs, and against
-coraine where it has its `ngsiv2` API plugin (coraine's release image 0.11.1 has not: CI runs it against Orion
-only); the kafka test needs a Kafka on `localhost:9092`:
+coraine where it has its `ngsiv2` API plugin (CI runs coraine's image `0.11.1-post-2026-12-22-58341824`, which has it;
+the release image 0.11.1 has not); the kafka test needs a Kafka on `localhost:9092`:
 
     docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
 

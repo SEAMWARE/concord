@@ -60,7 +60,7 @@ two entities, and their records have different keys. The times are the builtin m
 
 Deletions: an attribute deleted is notified with the metadata `actionType` `delete`; an entity deleted with the
 builtin attribute `alterationType` `entityDelete`. `deletedAt` is the builtin `dateDeleted` where the broker gives
-one; a deletion without one - neither coraine 0.11.1 nor Orion 4.5.0 give it - is timed at its arrival
+one; a deletion without one - Orion 4.5.0 gives none; coraine does since its build of 2026-12-22 - is timed at its arrival
 (`deletedAt` = `receivedAt`). [Brokers](brokers.md#ngsiv2) says what each broker notifies.
 
 ## Gaps
