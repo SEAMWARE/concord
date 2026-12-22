@@ -38,6 +38,7 @@
 #include <pthread.h>                     // pthread_mutex_t
 #include <time.h>                        // clock_gettime
 #include <sys/stat.h>                    // mkdir, fstat
+#include <sys/file.h>                    // flock
 #include <sys/uio.h>                     // writev
 #include <zlib.h>                        // crc32
 
@@ -244,6 +245,30 @@ int journalInit(const char* dir, int64_t maxBytes, int64_t segmentBytes)
   if ((mkdir(dir, 0750) != 0) && (errno != EEXIST))
   {
     COR_E("cannot create the journal directory %s: %s", dir, strerror(errno));
+    return -1;
+  }
+
+  //
+  // One cornus per journal directory: two would write the same segments, cursors and alive file. The lock is held
+  // until the process ends (the descriptor is never closed), so a cornus that dies releases it.
+  //
+  char lockPath[1400];
+  snprintf(lockPath, sizeof(lockPath), "%s/lock", dir);
+
+  int lockFd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0640);
+  if (lockFd < 0)
+  {
+    COR_E("cannot open the journal's lock file %s: %s", lockPath, strerror(errno));
+    return -1;
+  }
+
+  if (flock(lockFd, LOCK_EX | LOCK_NB) != 0)
+  {
+    if (errno == EWOULDBLOCK)
+      COR_E("the journal directory %s is in use by another cornus (it holds %s): one journal, one cornus", dir, lockPath);
+    else
+      COR_E("cannot lock the journal's lock file %s: %s", lockPath, strerror(errno));
+    close(lockFd);
     return -1;
   }
 
