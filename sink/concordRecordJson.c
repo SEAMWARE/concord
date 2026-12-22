@@ -198,9 +198,10 @@ const char* concordOpName(ConcordOp op)
 {
   switch (op)
   {
-  case ConcordOpUpdated:  return "updated";
-  case ConcordOpDeleted:  return "deleted";
-  case ConcordOpGap:      return "gap";
+  case ConcordOpUpdated:   return "updated";
+  case ConcordOpDeleted:   return "deleted";
+  case ConcordOpGap:       return "gap";
+  case ConcordOpGapFilled: return "gapFilled";
   }
 
   return "unknown";

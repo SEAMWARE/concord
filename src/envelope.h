@@ -25,8 +25,11 @@
 //
 //   byte 0       ENVELOPE_VERSION
 //   bytes 1-8    receivedAt, int64 nanoseconds, little-endian
-//   byte 9       kind: 'N' / 'V' a notification, 'G' a gap (no body: the history has a hole from gapFrom to receivedAt)
-//   bytes 10-17  gapFrom (kind 'G'), else 0
+//   byte 9       kind: 'N' / 'V' a notification, 'G' a gap (no body: the history has a hole from gapFrom to receivedAt),
+//                'T' a page of the broker's temporal answer for a gap (the body: an array of entities, temporal
+//                representation), 'F' the gap filled (receivedAt and gapFrom are the gap's; the body: the number of
+//                attribute instances the broker gave, as decimal text)
+//   bytes 10-17  gapFrom (kinds 'G' and 'F'; 'T': the gap's), else 0
 //   2 + n        tenant (length, then the bytes; length 0: the default tenant)
 //   2 + n        source
 //   2 + n        service path (version 2 on; NGSIv2's Fiware-ServicePath, length 0 for NGSI-LD)
@@ -45,7 +48,7 @@
 typedef struct Envelope
 {
   int64_t      receivedAt;
-  char         kind;           // 'N' NGSI-LD, 'V' NGSIv2, 'G' a gap
+  char         kind;           // 'N' NGSI-LD, 'V' NGSIv2, 'G' a gap, 'T' a temporal page of a gap's fill, 'F' a gap filled
   int64_t      gapFrom;
   char         tenant[256];    // "" = default
   char         source[128];

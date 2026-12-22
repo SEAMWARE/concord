@@ -70,6 +70,13 @@ extern int       journalCursorLoad(const char* name, uint64_t* offsetP);   // 0:
 extern int       journalCursorSave(const char* name, uint64_t offset);
 
 //
+// journalFileSave - a small file of the journal directory (a cursor, the gaps to fill), whole or not at all
+// journalFilePath - its path
+//
+extern int       journalFileSave(const char* fileName, const char* text, int textLen);
+extern char*     journalFilePath(const char* fileName, char* buf, int bufLen);
+
+//
 // journalTrim - delete the segments wholly before `offset` (the slowest reader's cursor)
 //
 extern void      journalTrim(uint64_t offset);

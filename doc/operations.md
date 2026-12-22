@@ -14,7 +14,7 @@ made of it), and each keeps its own history - their records have different keys,
 the other's duplicates.
 
 The journal (`--journalDir`) must be on a disk that survives a restart - a volume in a container - and is concord's
-only state, with the `alive` file and the sinks' cursors in the same directory. One journal, one concord: a concord
+only state, with the `alive` file, the sinks' cursors and the gaps still to fill (`fills`) in the same directory. One journal, one concord: a concord
 holds a lock on `<journalDir>/lock` while it runs, and a second one started on the same directory exits, saying so.
 
 ## Availability
@@ -85,13 +85,17 @@ The Docker image's health check is this endpoint.
 | `W: ... the broker's last notification failed` | the broker could not reach concord: check `--notifyUrl` |
 | `W: ... the broker (...) did not answer` | the broker is down or unreachable |
 | `W: ... a notification over the size limit was refused (413)` | an entity of more than 16 MiB: a gap |
+| `I: ... the gap of tenant '...' from ... to ... filled from the broker's history: N attribute instance(s)` | a gap filled |
+| `W: ... a gap's fill: the broker answered N to /temporal/entities?...` | 5xx: asked again later; anything else: the gap is not filled (a broker without the temporal API, a query it refuses) |
+| `W: ... a gap of tenant '...' is not filled: no NGSI-LD selection` | NGSIv2 selections only: no temporal API to fill from |
 | `E: ...` | anything that is an error |
 
 ## The history's gaps
 
 Every gap is a record in every sink (`op` `gap`, `gapFrom`, `receivedAt`). A reader that needs to know whether the
-history of a time range is complete looks for gap records in it. The broker's temporal API
-(`GET /ngsi-ld/v1/temporal/entities`), where it has one, holds what a gap missed.
+history of a time range is complete looks for gap records in it. Where the broker keeps history (its temporal API),
+concord fills each gap from it, and a `gapFilled` record with the same `gapFrom` and `receivedAt` follows the gap's
+changes; entity deletions are not filled ([Filling a gap](guarantees.md#filling-a-gap)).
 
 ## Upgrading
 

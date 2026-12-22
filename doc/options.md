@@ -33,6 +33,8 @@ concord's own. `--sinks` and `--pluginDir` are read first (from the command line
 | `--checkInterval` | `CONCORD_CHECKINTERVAL` | duration (s) | 30 | how often the subscriptions are read back (seconds, or ISO 8601: PT1M) |
 | `--cooldown` | `CONCORD_COOLDOWN` | integer | 1000 | the subscriptions' endpoint.cooldown (ms): after a failed notification the broker sends none for this long - the changes of that time are lost to the history (a gap) |
 | `--subscriptionTtl` | `CONCORD_SUBSCRIPTIONTTL` | duration (s) | 86400 | the subscriptions' lifetime (expiresAt), renewed while concord runs |
+| `--noGapFill` | `CONCORD_NOGAPFILL` | bool | false | fill no gap from the broker's history (its temporal API) |
+| `--gapMargin` | `CONCORD_GAPMARGIN` | integer | 1000 | a gap's fill asks the broker for this much more on each side (ms): concord's clock times a gap, the broker's the changes |
 
 ### Notifications
 
@@ -109,6 +111,9 @@ Each tenant has its own subscriptions; its name is in every record's `tenant`.
 changes meanwhile is not notified, and is a gap in the history. concord sets it in each subscription
 (`notification.endpoint.cooldown`, TS 104-175 5.2.6.6.1), so that the broker's own default - possibly much longer -
 does not apply. [Gaps](guarantees.md#gaps).
+
+**`--gapMargin`** widens the time a gap's fill asks the broker for, on each side: a gap is timed by concord's clock,
+the changes by the broker's. **`--noGapFill`**: no gap is filled. [Filling a gap](guarantees.md#filling-a-gap).
 
 **`--journalMaxMb`** is the backlog the slowest sink may have: when the journal holds that much that a sink has not
 written, new notifications are refused (503). [Operating concord](operations.md#sizing-the-journal).

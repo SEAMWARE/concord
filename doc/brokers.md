@@ -16,12 +16,13 @@ NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be
 | `entities: [{"type": "*"}]` | every entity, with one subscription | concord subscribes to the broker's types (`GET /types`) and follows the list |
 | `expiresAt` | a concord that is gone for good leaves no subscription behind | |
 | `NGSILD-Tenant` | tenants | the default tenant only |
+| `GET /temporal/entities` (TS 104-175 11.3.3), by `modifiedAt`, `local=true`, with `firstN`/`offsetN` | [filling a gap](guarantees.md#filling-a-gap) from the broker's history | gaps are not filled |
 
 ## Tested with
 
 | broker | version | |
 |---|---|---|
-| [coraine](https://coraine.readthedocs.io) | 0.11.1, and its build of 2026-12-22 (`0.11.1-post-2026-12-22-58341824`) for NGSIv2 | every test of [Testing](testing.md); all of the table above; NGSIv2 with its `ngsiv2` API plugin |
+| [coraine](https://coraine.readthedocs.io) | 0.11.1, and its build of 2026-12-22 (`0.11.1-post-2026-12-22-58341824`) for NGSIv2 | every test of [Testing](testing.md); all of the table above (the temporal API with `--troe corDB`); NGSIv2 with its `ngsiv2` API plugin |
 | [Orion](https://fiware-orion.readthedocs.io) | 4.5.0 | NGSIv2 (`e2e-v2.sh`) |
 
 Other brokers are not tested yet. A report of concord with another broker - working or not - is welcome as a
