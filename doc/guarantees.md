@@ -44,6 +44,12 @@ after a notification failed, a broker sends none for the endpoint's cooldown (`-
 each subscription; a broker's own default may be much longer). A broker that does not answer concord's checks makes
 no gap: that says nothing about its subscriptions, and a broker that is down changes nothing.
 
+What concord cannot see, and writes no gap for: a change the broker never tried to notify. With several broker
+instances behind a load balancer, a subscription made through one instance reaches the others after a short time;
+a change made on another instance in that time is not notified and not counted as a failure. The same holds for any
+broker that does not notify a change it should have. A broker that keeps history (the temporal API) holds such
+changes.
+
 After a gap the next notification of each entity gives a record for every attribute: nothing is known to be
 unchanged. The attributes that did not change come with the key of their earlier record.
 
@@ -53,7 +59,9 @@ A record can be written more than once:
 
 - a batch that a sink failed to write comes again - Kafka may then hold a message of the failed attempt too; the
   jsonl file may hold the lines a failed write got out;
-- after a gap, unchanged attributes are written again (above).
+- after a gap, unchanged attributes are written again (above);
+- after notifications that arrived out of order, an attribute that changed between them can come again with its
+  earlier record's key ([Order](#order)).
 
 The parquet sink writes no row twice: a retried batch replaces its file.
 
@@ -62,8 +70,12 @@ change's time. A reader that needs each change once keeps one record per key.
 
 ## Order
 
-A sink gets the records in the order concord took the notifications in. One entity's changes are in the order the
-broker notified them; Kafka keeps that order per entity (the message key is the entity id).
+A sink gets the records in the order concord took the notifications in. That is not always the order of the changes:
+with several broker instances behind a load balancer, a later change can reach concord before an earlier one. No
+change is lost to that - a change whose `modifiedAt` is older than the newest concord has seen is written too - but
+the records of one entity are then not in time order, in a sink or on a Kafka partition. The order of the changes is
+their `modifiedAt` (`observedAt` for a measurement's own time); a reader that needs the changes in order sorts by it.
+`modifiedAt` comes from the broker instance that made the change, so across instances it is as good as their clocks.
 
 ## How it is tested
 

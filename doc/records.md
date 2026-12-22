@@ -5,9 +5,10 @@ change writes nothing: a sensor whose temperature changes every second, beside a
 version that do not, gives one record a second - the temperature's. An attribute with several instances (datasetIds)
 gives a record per instance that changed.
 
-A notification carries every attribute of the entity, changed or not. concord keeps, per sink, the `modifiedAt` of
-each attribute instance it has written, and makes a record only for an instance whose `modifiedAt` moved; a create
-gives a record for every attribute. After a [gap](guarantees.md#gaps) nothing is known to be unchanged: the next
+A notification carries every attribute of the entity, changed or not. concord keeps, per sink, the newest `modifiedAt` of
+each attribute instance it has written, and makes a record for an instance whose `modifiedAt` is not that one; a
+create gives a record for every attribute. An older `modifiedAt` is a change that arrived late (see
+[Order](guarantees.md#order)): it is written too. After a [gap](guarantees.md#gaps) nothing is known to be unchanged: the next
 notification of an entity gives a record for every attribute, the unchanged ones with the key of their earlier
 record.
 
