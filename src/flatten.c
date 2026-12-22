@@ -23,7 +23,9 @@
 //   an entity with deletedAt            the entity was deleted: one record, attr NULL, op Deleted
 //   an attribute whose value is         the attribute instance was deleted (clause 10, the notification of a
 //   urn:ngsi-ld:null, or deletedAt      deletion): op Deleted
-//   any other attribute                 op Updated - if its modifiedAt is newer than the last one this reader saw
+//   any other attribute                 op Updated - if its modifiedAt is not the newest one this reader has seen
+//                                       (an older one is a change that arrived late, as from another broker
+//                                       instance: written, and the newest stays the cache's)
 //
 // The value is taken from the member the attribute's type puts it in: value, object, languageMap, vocab, json,
 // valueList, objectList - and coraine's TemporalProperty (dateTimeValue, dateValue, timeValue). Every other member
@@ -251,7 +253,11 @@ static void changeCacheGrow(ChangeCache* cacheP)
 
 // -----------------------------------------------------------------------------
 //
-// changed - true if `ts` is newer than the last one seen for `key` (and remember it)
+// changed - true unless `ts` is the newest one seen for `key`; the newest is remembered
+//
+// Notifications need not arrive in order: with several broker instances, a later change can overtake an earlier one.
+// An older `ts` is a change that came late - written, while the cache keeps the newest. If that older change was
+// written before, it comes again with the same key: a duplicate, never a loss.
 //
 static bool changed(ChangeCache* cacheP, uint64_t key, int64_t ts)
 {
@@ -279,7 +285,7 @@ static bool changed(ChangeCache* cacheP, uint64_t key, int64_t ts)
     return true;
   }
 
-  return false;
+  return (ts != cacheP->tsV[slot]);
 }
 
 

@@ -53,7 +53,9 @@ A record can be written more than once:
 
 - a batch that a sink failed to write comes again - Kafka may then hold a message of the failed attempt too; the
   jsonl file may hold the lines a failed write got out;
-- after a gap, unchanged attributes are written again (above).
+- after a gap, unchanged attributes are written again (above);
+- after notifications that arrived out of order, an attribute that changed between them can come again with its
+  earlier record's key ([Order](#order)).
 
 The parquet sink writes no row twice: a retried batch replaces its file.
 
@@ -62,8 +64,12 @@ change's time. A reader that needs each change once keeps one record per key.
 
 ## Order
 
-A sink gets the records in the order concord took the notifications in. One entity's changes are in the order the
-broker notified them; Kafka keeps that order per entity (the message key is the entity id).
+A sink gets the records in the order concord took the notifications in. That is not always the order of the changes:
+with several broker instances behind a load balancer, a later change can reach concord before an earlier one. No
+change is lost to that - a change whose `modifiedAt` is older than the newest concord has seen is written too - but
+the records of one entity are then not in time order, in a sink or on a Kafka partition. The order of the changes is
+their `modifiedAt` (`observedAt` for a measurement's own time); a reader that needs the changes in order sorts by it.
+`modifiedAt` comes from the broker instance that made the change, so across instances it is as good as their clocks.
 
 ## How it is tested
 
