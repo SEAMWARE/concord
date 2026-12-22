@@ -25,9 +25,14 @@
 #   8  cornus started while the broker is down: it stays up; when the broker comes, the subscription is made, and the
 #      first change comes after a gap from cornus's start (it was not subscribed)
 #
+#   9  the broker cannot reach cornus while it runs (a relay in between, stopped): the broker's notifications fail,
+#      and it does not send them again. cornus learns it from the subscription's notification.lastFailure at its next
+#      check, says so in the log, and the first change that comes through after the relay is back comes after a gap
+#      record, from the check before the failure
+#
 #   test/e2e-guarantees.sh <workDir>      (default: a new directory under /tmp)
 #
-# Ports: BROKER_PORT (1036) and CORNUS_PORT_E2E (8668).
+# Ports: BROKER_PORT (1036), CORNUS_PORT_E2E (8668) and the relay of case 9, CORNUS_PORT_E2E + 2.
 #
 set -u
 
@@ -79,7 +84,7 @@ untilThrough()
 cornusStart()
 {
   local n=$1; shift
-  "$here/cornus" --brokerUrl http://localhost:$brokerPort --port $cornusPort --notifyUrl http://localhost:$cornusPort \
+  "$here/cornus" --brokerUrl http://localhost:$brokerPort --port $cornusPort --notifyUrl "${notifyUrl:-http://localhost:$cornusPort}" \
                  --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$records" \
                  --jsonlFailWhile "$failFile" --logDir "$work/log$n" --checkInterval 2 "$@" > "$work/cornus$n.out" 2>&1 &
   cornusPid=$!
@@ -99,7 +104,39 @@ waitCount()   # waitCount <n> <seconds>: until the records file has n lines
   while [ $SECONDS -lt $end ]; do [ "$(count)" -ge "$1" ] && return; sleep 0.2; done
 }
 
-mkdir -p "$work/log1" "$work/log2" "$work/log3" "$work/log4" "$work/log5" "$work/log6"
+mkdir -p "$work/log1" "$work/log2" "$work/log3" "$work/log4" "$work/log5" "$work/log6" "$work/log7"
+
+relayPort=$((cornusPort + 2))
+relayPid=
+relayStart()   # a TCP relay from relayPort to cornus: what the broker reaches cornus through in case 9
+{
+  python3 -I -c '
+import socket, sys, threading
+def pump(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d: break
+            b.sendall(d)
+    except OSError: pass
+    finally:
+        for s in (a, b):
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+l = socket.create_server(("::", int(sys.argv[1])), family=socket.AF_INET6, dualstack_ipv6=True, reuse_port=False, backlog=64)
+while True:
+    c, _ = l.accept()
+    try:
+        u = socket.create_connection(("127.0.0.1", int(sys.argv[2])))
+    except OSError:
+        c.close()
+        continue
+    threading.Thread(target=pump, args=(c, u), daemon=True).start()
+    threading.Thread(target=pump, args=(u, c), daemon=True).start()
+' $relayPort $cornusPort >> "$work/relay.out" 2>&1 &
+  relayPid=$!
+  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$relayPort/health && break; sleep 0.1; done
+}
 
 mkdir -p "$work"; brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
@@ -219,6 +256,26 @@ req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\
 waitCount 2 5
 sleep 0.5
 check "8 a gap, then the create"        "$(lastOps 9)" "gap:- updated:temperature"
+
+# ---------------------------------------------------------------------------------------------------------------
+cornusStop
+\rm -rf "$work/journal" "$records"
+notifyUrl=http://localhost:$relayPort cornusStart 7
+relayStart
+sleep 3                                   # a check: the subscription points at the relay
+temp 50
+waitCount 1 5
+check "9 through the relay: the change"  "$(lastOps 1)" "updated:temperature"
+kill $relayPid; wait $relayPid 2>/dev/null
+temp 51                                   # the broker cannot deliver it
+sleep 5                                   # two checks: the failure seen
+check "9 the failure seen, logged"       "$(logged "$work/log7/cornus.log" 'a notification failed')" yes
+relayStart
+v=$(untilThrough 52)
+check "9 relay back: a change comes through" "$([ "$v" != none ] && echo yes || echo no)" yes
+check "9 the failed one is not there"    "$(command grep -c '"value":51[,}]' "$records")" 0
+check "9 a gap, then the change"         "$(tail -n 2 "$records" | python3 -c 'import sys, json; print(" ".join(r["op"] + ":" + r.get("attr", "-") for r in map(json.loads, sys.stdin)))')" "gap:- updated:temperature"
+kill $relayPid; wait $relayPid 2>/dev/null
 
 cornusStop
 kill $brokerPid; wait $brokerPid 2>/dev/null
