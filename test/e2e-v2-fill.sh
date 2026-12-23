@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# FILE            e2e-v2-fill.sh - an NGSIv2 gap filled from coraine's history (the NGSI-LD temporal API)
+# FILE            e2e-v2-fill.sh - an NGSIv2 gap filled from coraine's history (the NGSI-LD temporal API), beside an NGSI-LD one
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -14,10 +14,12 @@
 #   1  while "fill" is stopped, through NGSIv2: the /floor0 entity updated and an attribute of it deleted (its service
 #      path and the deleted attribute's times are from before the gap: the fill's "before" query); an entity in /floor1 created with an attribute of each kind (metadata,
 #      geo:point, geo:json, an application's type, Boolean, StructuredValue, DateTime, Relationship, Text, None), its
-#      temperature updated twice (the metadata kept), an attribute deleted; an entity in /floor2
-#   2  "fill" started: one gap, one gapFilled; each change of the gap (NGSIv2's records): a record equal to live's (but key, source and
-#      receivedAt - the source is the other concord's), and no record live has not; the change that closed the gap
-#      written once (the fill brings it again: the same key, no record); a key twice is the same record twice
+#      temperature updated twice (the metadata kept), an attribute deleted; an entity in /floor2; an entity in /floor3,
+#      moved to /floor4 (its NGSI-LD Scope), updated and deleted; the /floor0 entity deleted
+#   2  "fill" started: one gap, one gapFilled; each change of the gap (NGSIv2's records and NGSI-LD's): a record equal to
+#      live's (but key, source and receivedAt - the source is the other concord's), and no record live has not; the
+#      change that closed the gap written once (the fill brings it again: the same key, no record); a key twice is the
+#      same record twice; NGSI-LD's records with the entity's Scope of the time, and none a "scope" attribute
 #
 #   3  a second gap, each attribute changed once in it (the NGSI-LD selection's fill has seen every instance: only a
 #      fill of the NGSIv2 selection's own finds them new): filled, equal to live's
@@ -115,9 +117,23 @@ check "1 and again"               "$(v2 PATCH /entities/$E1/attrs /floor1 '{"tem
 sleep 0.1
 check "1 an attribute deleted"    "$(v2 DELETE /entities/$E1/attrs/on /floor1)" 204
 check "1 E2 created in /floor2"   "$(v2 POST /entities /floor2 '{"id":"urn:ngsi-ld:Room:R2","type":"Room","name":{"type":"Text","value":"y"}}')" 201
+E3=urn:ngsi-ld:Room:R3
+check "1 E3 created in /floor3"   "$(v2 POST /entities /floor3 '{"id":"'$E3'","type":"Room","temperature":{"type":"Number","value":1}}')" 201
+sleep 0.1
+check "1 E3 moved to /floor4 (its Scope)" "$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "http://localhost:$brokerPort/ngsi-ld/v1/entities/$E3" -H 'NGSILD-Tenant: acme' \
+                                             -H 'Content-Type: application/json' --data-binary '{"scope":"/floor4"}')" 204
+sleep 0.1
+check "1 E3 updated in /floor4"   "$(v2 PATCH /entities/$E3/attrs /floor4 '{"temperature":{"type":"Number","value":2}}')" 204
+sleep 0.1
+check "1 E3 deleted"              "$(v2 DELETE /entities/$E3 /floor4)" 204
+check "1 E0 deleted"              "$(v2 DELETE /entities/$E0 /floor0)" 204
 sleep 1.5
 gapChanges=$(all live)
-check "1 live has them, through NGSIv2: 2 + 11 + 2 + 1 + 1" "$(($(count live) - 2))" 17
+check "1 live has them, through NGSIv2: 2 + 11 + 2 + 1 + 1 + 3 + 1" "$(($(count live) - 2))" 21
+check "1 live's NGSI-LD record of E3 after the move: Scope /floor4" "$(python3 -I -c '
+import json, sys
+print([r.get("scope") for r in map(json.loads, open(sys.argv[1])) if "servicePath" not in r and r.get("entityId") == sys.argv[2] and r.get("value") == 2])' \
+  "$work/live/records.jsonl" $E3)" "['/floor4']"
 
 #
 # 2 - "fill" started: its gap filled
@@ -136,7 +152,7 @@ check "2 one gap, one gapFilled" "$(ops fill gap) $(ops fill gapFilled)" "1 1"
 
 compare='
 import json, sys
-def load(p): return [json.loads(l) for l in open(p) if "servicePath" in l or "\"gap" in l]     # NGSIv2'"'"'s records
+def load(p): return [json.loads(l) for l in open(p)]
 live, fill = load(sys.argv[1]), load(sys.argv[2])
 def same(r): return {k: v for k, v in r.items() if k not in ("key", "source", "receivedAt")}
 fillSet = [same(r) for r in fill]
@@ -144,14 +160,25 @@ liveSet = [same(r) for r in live]
 '
 check "2 each change of the gap: a record equal to the live one" "$(python3 -I -c "$compare
 live = [json.loads(l) for l in open(sys.argv[1])][$before:$gapChanges]
-missing = [r for r in live if 'servicePath' in r and same(r) not in fillSet]
+missing = [r for r in live if same(r) not in fillSet]
 for r in missing: print('missing:', json.dumps(same(r)))
 if not missing: print('all there')" "$work/live/records.jsonl" "$work/fill/records.jsonl")" "all there"
+check "2 both APIs' records among them, the deletions too" "$(python3 -I -c "$compare
+live = [json.loads(l) for l in open(sys.argv[1])][$before:$gapChanges]
+print(sorted({('v2' if 'servicePath' in r else 'ld') + ' ' + r['op'] + ' ' + ('entity' if r.get('attr') is None else 'attr') for r in live}))" \
+  "$work/live/records.jsonl" "$work/fill/records.jsonl")" "['ld deleted attr', 'ld deleted entity', 'ld updated attr', 'v2 deleted attr', 'v2 deleted entity', 'v2 updated attr']"
+check "2 NGSI-LD's records carry the Scope, none is a scope attribute" "$(python3 -I -c '
+import json, sys
+R = [json.loads(l) for p in sys.argv[1:] for l in open(p)]
+ld = [r for r in R if "servicePath" not in r and r["op"] == "updated"]
+print(sum(1 for r in R if r.get("attr") == "scope"), sorted({r.get("scope") for r in ld}))' "$work/live/records.jsonl" "$work/fill/records.jsonl")" \
+  "0 ['/floor0', '/floor1', '/floor2', '/floor3', '/floor4']"
 check "2 no record live has not" "$(python3 -I -c "$compare
 extra = [r for r in fill if r['op'] not in ('gap', 'gapFilled') and same(r) not in liveSet]
 for r in extra: print('extra:', json.dumps(same(r)))
 if not extra: print('none')" "$work/live/records.jsonl" "$work/fill/records.jsonl")" "none"
 check "2 the change that closed the gap: once" "$(command grep '"servicePath"' "$work/fill/records.jsonl" | command grep -c "\"value\":$through[,}]")" 1
+check "2 and once NGSI-LD's" "$(command grep -v '"servicePath"' "$work/fill/records.jsonl" | command grep -c "\"value\":$through[,}]")" 1
 check "2 a key twice is the same record twice" "$(python3 -I -c '
 import json, sys
 seen = {}
@@ -183,7 +210,7 @@ sleep 1
 check "3 filled" "$(ops fill gapFilled)" 2
 check "3 the change of the gap: a record equal to the live one" "$(python3 -I -c "$compare
 live = [json.loads(l) for l in open(sys.argv[1])][$before3:$after3]
-missing = [r for r in live if 'servicePath' in r and same(r) not in fillSet]
+missing = [r for r in live if same(r) not in fillSet]
 for r in missing: print('missing:', json.dumps(same(r)))
 if not missing: print('all there')" "$work/live/records.jsonl" "$work/fill/records.jsonl")" "all there"
 

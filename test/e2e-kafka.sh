@@ -8,8 +8,9 @@
 # Needs a Kafka on localhost:9092 in the docker container KAFKA_CONTAINER (default concord-kafka):
 #   docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
 #
-#   1  a create: four messages, keyed by the entity id
-#   2  an update: one message more
+#   1  a create: four records, the messages keyed by the entity id
+#   2  an update: one record more
+#      (a record's message may come twice - a write that timed out is made again: at least once - counted, not failed)
 #   3  Kafka paused (docker pause) while three updates come, longer than --kafkaFlushTimeout: the write fails and is
 #      made again. Unpaused: the three records, none lost. A message of the failed write may still be delivered
 #      (Kafka acknowledged it late): the same record twice, same key - at least once, as promised. Counted, not failed.
@@ -47,6 +48,8 @@ consume()   # all the topic's messages, "key<TAB>value" per line
 }
 count()  { consume; wc -l < "$work/messages" | tr -d ' '; }
 keys()   { command grep -o '"key":"[0-9a-f]*"' "$work/messages" | sort -u | wc -l | tr -d ' '; }
+keysUntil() { for i in $(seq 1 15); do consume; [ "$(keys)" -ge "$1" ] && break; sleep 1; done; keys; }   # a new topic, a new consumer: seconds before the first message shows
+twice()  { echo "        ($(($(wc -l < "$work/messages") - $(keys))) message(s) twice, same key)"; }
 
 mkdir -p "$work"; brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
@@ -64,12 +67,13 @@ E=urn:ngsi-ld:Machine:M1
 temp() { req PATCH /entities/$E/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
 
 check "1 create: 201" "$(req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":20},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"}}")" 201
-sleep 2
-check "1 create: four messages"        "$(count)" 4
+check "1 create: four records"         "$(keysUntil 4)" 4
+twice
 check "1 keyed by the entity id"       "$(cut -f1 "$work/messages" | sort -u)" "$E"
 
-temp 21; sleep 2
-check "2 update: one message more"     "$(count)" 5
+temp 21
+check "2 update: one record more"      "$(keysUntil 5)" 5
+twice
 
 docker pause $kc > /dev/null
 temp 22; sleep 0.3; temp 23; sleep 0.3; temp 24

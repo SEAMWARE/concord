@@ -24,6 +24,7 @@ value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns
 | `source` | `--source`: which broker |
 | `tenant` | the tenant (NGSIv2: the service); absent for the default tenant |
 | `servicePath` | NGSIv2: the entity's service path (`Fiware-ServicePath`, `/` when the broker gives none); absent for NGSI-LD |
+| `scope` | NGSI-LD: the entity's Scope when the change was notified, several comma-separated; absent when it has none, for an entity deletion, and for NGSIv2. A Scope changed with no attribute changed makes no record: the next change's record has it |
 | `entityId`, `entityType` | the entity; several types comma-separated |
 | `attr` | the attribute's short name; absent for an entity deletion and a gap |
 | `attrType` | `Property`, `Relationship`, `GeoProperty`, `LanguageProperty`, `VocabProperty`, `JsonProperty`, `ListProperty`, `ListRelationship`; NGSIv2: the attribute's type as the broker gives it (`Number`, `Text`, `Relationship`, `geo:json`, ...) |

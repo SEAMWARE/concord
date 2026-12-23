@@ -34,7 +34,7 @@
 
 
 
-#define CONCORD_SINK_ABI_VERSION  4       // 2: servicePath; 3: the names (concord); 4: ConcordOpGapFilled
+#define CONCORD_SINK_ABI_VERSION  5       // 2: servicePath; 3: the names (concord); 4: ConcordOpGapFilled; 5: scope
 
 
 
@@ -86,6 +86,7 @@ typedef struct ConcordRecord
   const char*      source;         // which broker (concord's name for it)
   const char*      tenant;         // NULL: the default tenant (NGSIv2: the service, Fiware-Service)
   const char*      servicePath;    // NGSIv2 only (Fiware-ServicePath): with the type and the id, it names the entity; NULL for NGSI-LD
+  const char*      scope;          // NGSI-LD only: the entity's Scope when the change was notified, comma-separated when it has several; NULL: none
   const char*      entityId;
   const char*      entityType;     // short name(s), comma-separated when the entity has several
   const char*      attr;           // short name; NULL for an entity-level record (entity deleted, gap)

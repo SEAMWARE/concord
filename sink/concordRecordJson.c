@@ -226,6 +226,7 @@ void concordRecordJson(ConcordJsonBuf* bP, const ConcordRecord* recP)
   memberString(bP, "source",     recP->source,           &first);
   memberString(bP, "tenant",     recP->tenant,           &first);
   memberString(bP, "servicePath", recP->servicePath,     &first);
+  memberString(bP, "scope",      recP->scope,            &first);
   memberString(bP, "entityId",   recP->entityId,         &first);
   memberString(bP, "entityType", recP->entityType,       &first);
   memberString(bP, "attr",       recP->attr,             &first);

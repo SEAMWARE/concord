@@ -12,7 +12,9 @@
 #      the gap's gapFrom and receivedAt; the change that closed the gap written once (a fill brings it again: the
 #      same key, no record). In the same gap an attribute with a sub-attribute, then updated through NGSI-LD and
 #      NGSIv2: filled with its sub-attribute, createdAt and modifiedAt once in it (coraine before corNgsild#206 wrote
-#      a second pair at a v2 update, and its history keeps both: concord keeps the first)
+#      a second pair at a v2 update, and its history keeps both: concord keeps the first). The deleted attribute's
+#      record with the createdAt and modifiedAt of its value before, as the notification has them; an entity with a
+#      Scope of two created in the gap: its records with the Scope, comma-separated, and none a "scope" attribute
 #   2  more than one page: 25 entities created and one of them updated 150 times while concord is stopped (the fill's
 #      pages hold 20 entities, 100 instances an attribute): every change filled
 #   3  concord stopped in the middle of a fill (--testFillDelay): the gap is kept in "fills" in the journal directory;
@@ -138,6 +140,7 @@ concordStop
 temp 101; temp 102; temp 103
 req DELETE /entities/urn:ngsi-ld:Machine:M1/attrs/name > /dev/null
 req POST /entities '{"id":"urn:ngsi-ld:Machine:M2","type":"Machine","temp":{"type":"Property","value":7}}' > /dev/null
+req POST /entities '{"id":"urn:ngsi-ld:Machine:M3","type":"Machine","scope":["/a","/b"],"temp":{"type":"Property","value":8}}' > /dev/null
 req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs '{"speed":{"type":"Property","value":5,"accuracy":{"type":"Property","value":0.5}}}' > /dev/null
 req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs/speed '{"type":"Property","value":6}' > /dev/null
 [ $v2 = yes ] && check "1: the NGSIv2 update" "$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "http://localhost:$brokerPort/v2/entities/urn:ngsi-ld:Machine:M1/attrs" \
@@ -151,6 +154,12 @@ check "1: the gap's changes, each once" "$(py '
 v = [r["value"] for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M1" and r.get("attr") == "temp" and r["op"] == "updated"]
 print(" ".join(str(v.count(x)) for x in (101, 102, 103)))')" "1 1 1"
 check "1: the attribute deleted in the gap" "$(py 'print(sum(1 for r in R if r["op"] == "deleted" and r.get("attr") == "name"))')" "1"
+check "1: its record with the times of its value before" "$(py '
+c = [r for r in R if r.get("attr") == "name" and r["op"] == "updated"][0]; d = [r for r in R if r.get("attr") == "name" and r["op"] == "deleted"][0]
+print(d.get("createdAt") == c["createdAt"], d.get("modifiedAt") == c["modifiedAt"], d["deletedAt"] > c["modifiedAt"])')" "True True True"
+check "1: the Scope of two, on each record of its entity" "$(py '
+print(sorted({str(r.get("scope")) for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M3"}))')" "['/a,/b']"
+check "1: no record is a scope attribute" "$(py 'print(sum(1 for r in R if r.get("attr") == "scope"))')" "0"
 check "1: the entity created in the gap" "$(py 'print(sum(1 for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M2" and r.get("value") == 7))')" "1"
 check "1: gapFilled names the gap (gapFrom, receivedAt)" "$(py '
 g = [r for r in R if r["op"] == "gap"][0]; f = [r for r in R if r["op"] == "gapFilled"][0]

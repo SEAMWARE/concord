@@ -54,7 +54,7 @@ The columns are the [record](records.md)'s members, with the value in typed colu
 
 | column | type | |
 |---|---|---|
-| `key`, `op`, `source`, `tenant`, `servicePath`, `entityId`, `entityType`, `attr`, `attrType`, `datasetId` | VARCHAR | |
+| `key`, `op`, `source`, `tenant`, `servicePath`, `scope`, `entityId`, `entityType`, `attr`, `attrType`, `datasetId` | VARCHAR | |
 | `valueNumber` | DOUBLE | a number with a fraction or exponent |
 | `valueInteger` | BIGINT | a number without |
 | `valueBool` | BOOLEAN | |
