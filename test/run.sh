@@ -20,7 +20,7 @@ failed=""
 
 command -v coraine > /dev/null || { echo "run.sh: coraine is not on the PATH"; exit 1; }
 
-for t in guarantees keys stop order fill v2 v2-orion parquet kafka; do
+for t in guarantees keys stop order subattrs fill v2 v2-orion parquet kafka; do
   if [ $t = parquet ] && [ ! -f "$here/../sinks/parquet.so" ]; then
     echo "=== e2e-$t: SKIPPED (no sinks/parquet.so - DuckDB not found at build time)"; continue
   fi

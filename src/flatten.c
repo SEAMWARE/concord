@@ -30,7 +30,8 @@
 // The value is taken from the member the attribute's type puts it in: value, object, languageMap, vocab, json,
 // valueList, objectList - and coraine's TemporalProperty (dateTimeValue, dateValue, timeValue). Every other member
 // that is not one of the attribute's own (type, datasetId, observedAt, createdAt, modifiedAt, deletedAt, unitCode,
-// instanceId, the previous* of showChanges) is a sub-attribute, and they go to subAttrs as one JSON object.
+// instanceId, the previous* of showChanges) is a sub-attribute, and they go to subAttrs as one JSON object. A name
+// given twice in one object there keeps its first occurrence.
 //
 #include <stdint.h>                      // INT64_MIN
 #include <stdlib.h>                      // calloc, realloc, free
@@ -45,6 +46,7 @@
 #include "corJson/corJsonRenderSize.h"   // corJsonFastRenderSize
 #include "corTree/CorNode.h"             // CorNode
 #include "corTree/corTreeBuilder.h"      // corTreeObject, corTreeChildAdd, corTreeChildRemove
+#include "corTree/corTreeDuplicateMembersRemove.h"  // corTreeDuplicateMembersRemove
 #include "corTree/corTreeLookup.h"       // corTreeLookup
 
 #include "ConcordSink.h"                  // ConcordRecord
@@ -564,8 +566,15 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
     nodeP = nextP;
   }
 
+  //
+  // A name twice in one sub-attribute (coraine before corNgsild#206 stored a second createdAt/modifiedAt pair, and its
+  // history keeps them): the first one stays - the original time
+  //
   if (subAttrsP != NULL)
+  {
+    corTreeDuplicateMembersRemove(subAttrsP);
     rec.subAttrs = render(fP->allocP, subAttrsP);
+  }
 
   int64_t ts = (rec.modifiedAt != 0) ? rec.modifiedAt : (rec.observedAt != 0) ? rec.observedAt : rec.receivedAt;
   rec.key = fnv1aInt(fnv1a(fnv1a(fnv1a(keyBase(fP), entityId), attrName), rec.datasetId), ts);
@@ -795,7 +804,10 @@ static int attrFlattenV2(Flatten* fP, const char* entityId, const char* entityTy
     }
 
     if (subAttrsP != NULL)
+    {
+      corTreeDuplicateMembersRemove(subAttrsP);   // a name twice: the first stays, as for NGSI-LD
       rec.subAttrs = render(fP->allocP, subAttrsP);
+    }
   }
 
   rec.key = fnv1aInt(fnv1a(entityKey, attrName), (rec.modifiedAt != 0) ? rec.modifiedAt : rec.receivedAt);
