@@ -32,7 +32,7 @@ value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns
 | `object` | a Relationship's target; several targets (an array, a ListRelationship's `objectList`) as a JSON array |
 | `geometry` | a GeoProperty's value - NGSIv2: a `geo:json` attribute's - GeoJSON (also in `value`) |
 | `unitCode` | |
-| `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized; NGSIv2: its metadata, without the builtin ones |
+| `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized; NGSIv2: its metadata, without the builtin ones. A name given twice in one object keeps its first occurrence |
 | `observedAt`, `createdAt`, `modifiedAt`, `deletedAt` | the instance's times, ISO 8601 UTC with microseconds |
 | `gapFrom` | a gap's start: the hole is from `gapFrom` to `receivedAt` (`gapFilled`: the gap's) |
 | `receivedAt` | when concord took the notification in (a filled change: when concord took it from the broker's history; `gapFilled`: the gap's end) |
