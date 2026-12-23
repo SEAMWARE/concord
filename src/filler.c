@@ -19,7 +19,8 @@
 //
 // A gap (guarantees.md) is a time when concord may have missed changes. A broker with the temporal API holds them:
 // when a gap closes, concord asks it for the changes of the gap's time - GET /temporal/entities, by modifiedAt, local
-// - for each NGSI-LD selection, and journals the answer's pages (envelope kind 'T'), then 'F': the gap filled. The
+// - for each selection, and journals the answer's pages (envelope kind 'T'; an NGSIv2 selection's made NGSIv2
+// notification entities, kind 'W', below), then 'F': the gap filled. The
 // sinks make records of the pages as of notifications, with the same keys: a change that concord had in fact taken
 // in comes again as a duplicate.
 //
@@ -55,7 +56,9 @@
 #include <unistd.h>                      // usleep
 #include <time.h>                        // clock_gettime, struct timespec
 #include <pthread.h>                     // pthread_t, pthread_mutex_t, pthread_cond_t
+#include <regex.h>                       // regex_t, regcomp, regexec, regfree
 
+#include "corBase/corFloatTrim.h"        // corFloatTrim
 #include "corLog/corLog.h"               // COR_E, COR_W, COR_I, COR_T
 #include "corAlloc/CorAlloc.h"           // CorAlloc
 #include "corAlloc/corAllocLib.h"        // corAlloc
@@ -67,6 +70,8 @@
 #include "corJson/corJsonRender.h"       // corJsonFastRender
 #include "corJson/corJsonRenderSize.h"   // corJsonFastRenderSize
 #include "corTree/CorNode.h"             // CorNode
+#include "corTree/corTreeBuilder.h"      // corTreeObject, corTreeArray, corTreeString, corTreeChildAdd, corTreeChildRemove
+#include "corTree/corTreeClone.h"        // corTreeClone
 #include "corTree/corTreeLookup.h"       // corTreeLookup
 #include "corRest/CorRestVerb.h"         // CorVerbGet
 #include "corRest/corRestUrlValueEncode.h" // corRestUrlValueEncode
@@ -78,7 +83,7 @@
 #include "isoTime.h"                     // isoTimeRender, isoTimeParse
 #include "journal.h"                     // journalAppend, journalFileSave, journalFilePath
 #include "receiver.h"                    // nowNs
-#include "subs.h"                        // subsSelectionsLd
+#include "subs.h"                        // subsSelections
 #include "filler.h"                      // Own interface
 
 
@@ -239,12 +244,12 @@ int fillerAdd(const char* tenant, int64_t from, int64_t to)
 //
 // journalPut - an entry of the fill into the journal. 0: in it; 1: not now (full, or an I/O error)
 //
-static int journalPut(char kind, const Fill* fP, int64_t receivedAt, const char* body, int bodyLen)
+static int journalPut(char kind, const Fill* fP, int64_t receivedAt, const char* servicePath, const char* body, int bodyLen)
 {
-  int   entryLen = envelopeSize(fP->tenant, concord.source, "", bodyLen);
+  int   entryLen = envelopeSize(fP->tenant, concord.source, servicePath, bodyLen);
   char* entry    = malloc(entryLen);
 
-  envelopeEncode(entry, receivedAt, kind, fP->from, fP->tenant, concord.source, "", body, bodyLen);
+  envelopeEncode(entry, receivedAt, kind, fP->from, fP->tenant, concord.source, servicePath, body, bodyLen);
 
   int rc = journalAppend(entry, entryLen, NULL);
   free(entry);
@@ -401,9 +406,738 @@ static int pageNewer(const char* tenant, CorNode* entitiesP, ChangeCache* seenP,
 
 // -----------------------------------------------------------------------------
 //
-// fillQuery - the pages of one query into the journal. 0: done; 1: again later; -1: the broker refused it
+// NGSIv2 - coraine keeps the history of the entities it serves through NGSIv2 too: they are its NGSI-LD entities, and
+// the temporal API gives them. A page of the answer is made the NGSIv2 notification's entities (one an attribute
+// instance), as coraine's NGSIv2 plugin shows an NGSI-LD attribute (corNgsiV2: "How NGSI-LD is shown as NGSIv2"), and
+// journaled as kind 'W' - one entry a service path - so that the records are made by the same code, with the same keys,
+// as those of the notifications:
 //
-static int fillQuery(CorAlloc* allocP, const Fill* fP, const char* base, ChangeCache* seenP, long long* instancesP)
+//   type         the attribute's valueType; else by its form: Number, Text, Boolean, StructuredValue, None (a Property or
+//                JsonProperty, by its value), DateTime/Date/Time, geo:json, Relationship; another keeps its name
+//   value        whatever member held it; a GeoProperty of valueType geo:point/line/polygon/box as "lat, lon" strings
+//   metadata     the sub-attributes (made metadata the same way), unitCode (Text), observedAt (DateTime), in the
+//                instance's order; dateCreated and dateModified - the times cut to milliseconds, as NGSIv2 shows them
+//   a deletion   value null, type None; dateDeleted, and dateCreated/dateModified of the attribute's instance before it
+//   service path the entity's Scope at the instance's time, "/" with none
+//
+// The Scope and the instance before the gap's time come from one more query a page of entities: the last instance of
+// each attribute before the gap (timerel=before, lastN=1). An instance with a datasetId is not NGSIv2's: left out.
+//
+// The selection: its entities' id, idPattern and type as the query's; typePattern on the answer (the temporal API has
+// none); condition.attrs: only those attributes. A condition with an expression (q, mq, a geo-query) is not filled:
+// NGSIv2's expression has no counterpart in the temporal API.
+//
+typedef struct V2Fill
+{
+  const char* windowStart;      // timeAt of the query: the instance before it is the "before" query's
+  bool        typeReOn;
+  regex_t     typeRe;           // typePattern
+  CorNode*    attrsP;           // condition.attrs, NULL: every attribute
+  CorNode*    stateP;           // the page's entities: id -> { "scopes": [...], "last": { attr: instance }, "emitted": { attr: ns } }
+  long long   emitted;
+} V2Fill;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Ms - a time as NGSIv2 shows the broker's times: three decimals, cut or padded ("...27.935Z"); not an ISO time: as it is
+//
+static char* v2Ms(CorAlloc* allocP, const char* s)
+{
+  int len = strlen(s);
+
+  if ((len < 20) || (s[len - 1] != 'Z') || (s[10] != 'T'))
+    return (char*) s;
+
+  const char* dotP  = strchr(s, '.');
+  int         whole = (dotP != NULL) ? (int) (dotP - s) : len - 1;
+  char*       out   = corAlloc(allocP, whole + sizeof(".000Z"));
+  int         ix    = whole;
+
+  memcpy(out, s, whole);
+  out[ix++] = '.';
+  for (int dIx = 0; dIx < 3; dIx++)
+    out[ix++] = ((dotP != NULL) && (dotP + 1 + dIx < &s[len - 1])) ? dotP[1 + dIx] : '0';
+  out[ix++] = 'Z';
+  out[ix]   = 0;
+
+  return out;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Item - an NGSIv2 attribute or metadata item: { "type": T, "value": V }
+//
+static CorNode* v2Item(CorAlloc* allocP, const char* name, const char* type, CorNode* valueP)
+{
+  CorNode* itemP = corTreeObject(allocP, name);
+
+  valueP->name = (char*) "value";
+  corTreeChildAdd(itemP, corTreeString(allocP, "type", type));
+  corTreeChildAdd(itemP, valueP);
+
+  return itemP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ValueKey - the member that holds an NGSI-LD attribute's value
+//
+static bool v2ValueKey(const char* name)
+{
+  static const char* keyV[] = { "value", "object", "languageMap", "valueList", "objectList", "json", "vocab",
+                                "dateTimeValue", "dateValue", "timeValue", NULL };
+
+  for (int ix = 0; keyV[ix] != NULL; ix++)
+  {
+    if (strcmp(name, keyV[ix]) == 0)
+      return true;
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2TypeOf - the NGSIv2 type of an attribute without valueType
+//
+static const char* v2TypeOf(const char* ldType, CorNode* valueP)
+{
+  if (strcmp(ldType, "GeoProperty") == 0)
+    return "geo:json";
+
+  if (strcmp(ldType, "TemporalProperty") == 0)
+  {
+    if (valueP == NULL)                               return ldType;
+    if (strcmp(valueP->name, "dateTimeValue") == 0)  return "DateTime";
+    if (strcmp(valueP->name, "dateValue") == 0)      return "Date";
+    if (strcmp(valueP->name, "timeValue") == 0)      return "Time";
+    return ldType;
+  }
+
+  if (strcmp(ldType, "ListRelationship") == 0)
+    return "Relationship";
+
+  if ((strcmp(ldType, "Property") != 0) && (strcmp(ldType, "JsonProperty") != 0))
+    return ldType;
+
+  if (valueP == NULL)
+    return "None";
+
+  switch (valueP->type)
+  {
+  case CorInt:
+  case CorFloat:    return "Number";
+  case CorString:   return "Text";
+  case CorBoolean:  return "Boolean";
+  case CorNull:     return "None";
+  default:          return "StructuredValue";
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2LatLon - GeoJSON's [lon, lat] as NGSIv2's "lat, lon"; NULL: not a position
+//
+static int v2NumberOut(char* out, CorNode* numberP)
+{
+  if (numberP->type == CorInt)
+    return snprintf(out, 32, "%lld", (long long) numberP->value.i);
+
+  corFloatTrim(out, numberP->value.f);
+  return strlen(out);
+}
+
+static CorNode* v2LatLon(CorAlloc* allocP, CorNode* pairP)
+{
+  if ((pairP == NULL) || (pairP->type != CorArray) || (pairP->value.head == NULL) || (pairP->value.head->next == NULL))
+    return NULL;
+
+  CorNode* lonP = pairP->value.head;
+  CorNode* latP = lonP->next;
+
+  if (((lonP->type != CorInt) && (lonP->type != CorFloat)) || ((latP->type != CorInt) && (latP->type != CorFloat)))
+    return NULL;
+
+  char* out = corAlloc(allocP, 136);
+  int   ix  = v2NumberOut(out, latP);
+
+  out[ix++] = ',';
+  out[ix++] = ' ';
+  v2NumberOut(&out[ix], lonP);
+
+  return corTreeString(allocP, NULL, out);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Geo - a GeoProperty's GeoJSON as the NGSIv2 geo:point, geo:line, geo:polygon or geo:box it was written as; NULL: not
+// one (shown as GeoJSON)
+//
+static CorNode* v2Geo(CorAlloc* allocP, const char* v2Type, CorNode* valueP)
+{
+  CorNode* typeP        = (valueP->type == CorObject) ? corTreeLookup(valueP, "type") : NULL;
+  CorNode* coordinatesP = (valueP->type == CorObject) ? corTreeLookup(valueP, "coordinates") : NULL;
+
+  if ((typeP == NULL) || (typeP->type != CorString) || (coordinatesP == NULL) || (coordinatesP->type != CorArray))
+    return NULL;
+
+  if (strcmp(v2Type, "geo:point") == 0)
+    return (strcmp(typeP->value.s, "Point") == 0) ? v2LatLon(allocP, coordinatesP) : NULL;
+
+  CorNode* pointsP;
+
+  if ((strcmp(v2Type, "geo:line") == 0) && (strcmp(typeP->value.s, "LineString") == 0))
+    pointsP = coordinatesP;
+  else if (((strcmp(v2Type, "geo:polygon") == 0) || (strcmp(v2Type, "geo:box") == 0)) && (strcmp(typeP->value.s, "Polygon") == 0))
+    pointsP = coordinatesP->value.head;
+  else
+    return NULL;
+
+  if ((pointsP == NULL) || (pointsP->type != CorArray))
+    return NULL;
+
+  CorNode* outP = corTreeArray(allocP, NULL);
+  int      ix   = 0;
+
+  for (CorNode* pairP = pointsP->value.head; pairP != NULL; pairP = pairP->next, ++ix)
+  {
+    if ((v2Type[4] == 'b') && (ix != 0) && (ix != 2))   // a box: its south-west and north-east corners
+      continue;
+
+    CorNode* pointP = v2LatLon(allocP, pairP);
+    if (pointP == NULL)
+      return NULL;
+
+    corTreeChildAdd(outP, pointP);
+  }
+
+  return outP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Attr - an NGSI-LD attribute instance (or sub-attribute: isMetadata) as an NGSIv2 attribute (metadata item) named
+// 'name'; the instance is not changed
+//
+static CorNode* v2Attr(CorAlloc* allocP, const char* name, CorNode* instP, bool isMetadata)
+{
+  CorNode*    valueP     = NULL;
+  const char* ldType     = "Property";
+  const char* valueType  = NULL;
+
+  for (CorNode* memberP = instP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    if ((strcmp(memberP->name, "type") == 0) && (memberP->type == CorString))
+      ldType = memberP->value.s;
+    else if ((strcmp(memberP->name, "valueType") == 0) && (memberP->type == CorString))
+      valueType = memberP->value.s;
+    else if ((valueP == NULL) && (v2ValueKey(memberP->name) == true))
+      valueP = memberP;
+  }
+
+  const char* v2Type = NULL;
+  CorNode*    outP   = (valueP != NULL) ? corTreeClone(allocP, valueP) : corTreeNull(allocP, NULL);
+
+  //
+  // An NGSI-LD typed value - {"@type": "DateTime", "@value": ...} - is the NGSIv2 type of that name
+  //
+  if ((strcmp(ldType, "Property") == 0) && (outP->type == CorObject))
+  {
+    CorNode* atTypeP  = corTreeLookup(outP, "@type");
+    CorNode* atValueP = corTreeLookup(outP, "@value");
+
+    if ((atTypeP != NULL) && (atValueP != NULL) && (atTypeP->type == CorString) &&
+        ((strcmp(atTypeP->value.s, "DateTime") == 0) || (strcmp(atTypeP->value.s, "Date") == 0) || (strcmp(atTypeP->value.s, "Time") == 0)))
+    {
+      v2Type = atTypeP->value.s;
+      outP   = corTreeClone(allocP, atValueP);
+    }
+  }
+
+  if (v2Type == NULL)
+    v2Type = v2TypeOf(ldType, valueP);
+
+  if (valueType != NULL)
+  {
+    v2Type = valueType;
+
+    if ((strcmp(ldType, "GeoProperty") == 0) && (strncmp(valueType, "geo:", 4) == 0))
+    {
+      CorNode* geoP = v2Geo(allocP, valueType, outP);
+      if (geoP != NULL)
+        outP = geoP;
+    }
+  }
+
+  CorNode* attrP = v2Item(allocP, name, v2Type, outP);
+
+  if (isMetadata == true)
+    return attrP;
+
+  CorNode* metadataP = corTreeObject(allocP, "metadata");
+
+  for (CorNode* memberP = instP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    const char* mName = memberP->name;
+
+    if ((memberP == valueP) || (strcmp(mName, "type") == 0) || (strcmp(mName, "valueType") == 0))
+      continue;
+
+    if ((strcmp(mName, "createdAt") == 0) && (memberP->type == CorString))
+      corTreeChildAdd(metadataP, v2Item(allocP, "dateCreated", "DateTime", corTreeString(allocP, NULL, v2Ms(allocP, memberP->value.s))));
+    else if ((strcmp(mName, "modifiedAt") == 0) && (memberP->type == CorString))
+      corTreeChildAdd(metadataP, v2Item(allocP, "dateModified", "DateTime", corTreeString(allocP, NULL, v2Ms(allocP, memberP->value.s))));
+    else if ((strcmp(mName, "observedAt") == 0) && (memberP->type == CorString))
+      corTreeChildAdd(metadataP, v2Item(allocP, mName, "DateTime", corTreeClone(allocP, memberP)));
+    else if ((strcmp(mName, "unitCode") == 0) && (memberP->type == CorString))
+      corTreeChildAdd(metadataP, v2Item(allocP, mName, "Text", corTreeClone(allocP, memberP)));
+    else if (strcmp(mName, "https://uri.fiware.org/ns/v2#unitCode") == 0)
+    {
+      if (memberP->type == CorObject)
+        corTreeChildAdd(metadataP, v2Attr(allocP, "unitCode", memberP, true));
+    }
+    else if (memberP->type == CorObject)
+      corTreeChildAdd(metadataP, v2Attr(allocP, mName, memberP, true));
+  }
+
+  corTreeChildAdd(attrP, metadataP);
+  return attrP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Deleted - an attribute deleted, as NGSIv2's notification has it: the times of the instance before it (prevP, NULL:
+// not known), and the deletion's
+//
+static CorNode* v2Deleted(CorAlloc* allocP, const char* name, CorNode* instP, CorNode* prevP)
+{
+  CorNode* attrP     = v2Item(allocP, name, "None", corTreeNull(allocP, NULL));
+  CorNode* metadataP = corTreeObject(allocP, "metadata");
+  CorNode* atP       = corTreeLookup(instP, "deletedAt");
+
+  if ((atP == NULL) || (atP->type != CorString))
+    atP = corTreeLookup(instP, "modifiedAt");
+  if ((atP != NULL) && (atP->type == CorString))
+    corTreeChildAdd(metadataP, v2Item(allocP, "dateDeleted", "DateTime", corTreeString(allocP, NULL, v2Ms(allocP, atP->value.s))));
+
+  CorNode* createdP  = (prevP != NULL) ? corTreeLookup(prevP, "createdAt") : NULL;
+  CorNode* modifiedP = (prevP != NULL) ? corTreeLookup(prevP, "modifiedAt") : NULL;
+
+  if ((createdP != NULL) && (createdP->type == CorString))
+    corTreeChildAdd(metadataP, v2Item(allocP, "dateCreated", "DateTime", corTreeString(allocP, NULL, v2Ms(allocP, createdP->value.s))));
+  if ((modifiedP != NULL) && (modifiedP->type == CorString))
+    corTreeChildAdd(metadataP, v2Item(allocP, "dateModified", "DateTime", corTreeString(allocP, NULL, v2Ms(allocP, modifiedP->value.s))));
+
+  corTreeChildAdd(metadataP, v2Item(allocP, "actionType", "Text", corTreeString(allocP, NULL, "delete")));
+  corTreeChildAdd(attrP, metadataP);
+
+  return attrP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Tombstone - an instance that is a deletion: deletedAt, or the value urn:ngsi-ld:null ({"@none": ...} for a
+// LanguageProperty)
+//
+static bool v2Tombstone(CorNode* instP)
+{
+  if (corTreeLookup(instP, "deletedAt") != NULL)
+    return true;
+
+  for (CorNode* memberP = instP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    if (v2ValueKey(memberP->name) == false)
+      continue;
+
+    CorNode* valueP = memberP;
+    if ((valueP->type == CorObject) && (valueP->value.head != NULL) && (valueP->value.head->next == NULL) && (strcmp(valueP->value.head->name, "@none") == 0))
+      valueP = valueP->value.head;
+
+    return (valueP->type == CorString) && (strcmp(valueP->value.s, "urn:ngsi-ld:null") == 0);
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// instanceTime - an instance's modifiedAt, else its deletedAt; 0: none
+//
+static int64_t instanceTime(CorNode* instP)
+{
+  CorNode* tsP = corTreeLookup(instP, "modifiedAt");
+
+  if ((tsP == NULL) || (tsP->type != CorString))
+    tsP = corTreeLookup(instP, "deletedAt");
+
+  return ((tsP != NULL) && (tsP->type == CorString)) ? isoTimeParse(tsP->value.s) : 0;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2EntityState - an entity's state in the page (created the first time)
+//
+static CorNode* v2EntityState(CorAlloc* allocP, V2Fill* v2P, const char* id)
+{
+  CorNode* stP = corTreeLookup(v2P->stateP, id);
+
+  if (stP == NULL)
+  {
+    stP = corTreeObject(allocP, id);
+    corTreeChildAdd(stP, corTreeArray(allocP, "scopes"));
+    corTreeChildAdd(stP, corTreeObject(allocP, "last"));
+    corTreeChildAdd(stP, corTreeObject(allocP, "emitted"));
+    corTreeChildAdd(v2P->stateP, stP);
+  }
+
+  return stP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Wanted - is the entity's type one the selection's typePattern takes, and the attribute one of condition.attrs
+//
+static bool v2TypeWanted(V2Fill* v2P, CorNode* entityP)
+{
+  if (v2P->typeReOn == false)
+    return true;
+
+  CorNode* typeP = corTreeLookup(entityP, "type");
+  if ((typeP != NULL) && (typeP->type == CorArray))
+    typeP = typeP->value.head;
+
+  return (typeP != NULL) && (typeP->type == CorString) && (regexec(&v2P->typeRe, typeP->value.s, 0, NULL, 0) == 0);
+}
+
+static bool v2AttrWanted(V2Fill* v2P, const char* name)
+{
+  if (v2P->attrsP == NULL)
+    return true;
+
+  for (CorNode* itemP = v2P->attrsP->value.head; itemP != NULL; itemP = itemP->next)
+  {
+    if ((itemP->type == CorString) && (strcmp(itemP->value.s, name) == 0))
+      return true;
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Builtin - a member of a temporal entity that is no attribute
+//
+static bool v2Builtin(const char* name)
+{
+  return (strcmp(name, "id") == 0) || (strcmp(name, "type") == 0) || (strcmp(name, "@context") == 0) || (strcmp(name, "scope") == 0) ||
+         (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Instances - for each instance (an attribute's member: an array of them, or one object)
+//
+#define FOR_INSTANCE(instP, attrP) \
+  for (CorNode* instP = ((attrP)->type == CorArray) ? (attrP)->value.head : (attrP); instP != NULL; instP = ((attrP)->type == CorArray) ? instP->next : NULL)
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Remember - the Scope instances and the last instance of each attribute of a temporal entity, into its state
+//
+static void v2Remember(CorAlloc* allocP, V2Fill* v2P, CorNode* entityP, bool withLast)
+{
+  CorNode* idP = corTreeLookup(entityP, "id");
+
+  if ((idP == NULL) || (idP->type != CorString))
+    return;
+
+  CorNode* stP     = v2EntityState(allocP, v2P, idP->value.s);
+  CorNode* scopesP = corTreeLookup(stP, "scopes");
+  CorNode* lastP   = corTreeLookup(stP, "last");
+  CorNode* scopeP  = corTreeLookup(entityP, "scope");
+
+  if (scopeP != NULL)
+  {
+    FOR_INSTANCE(instP, scopeP)
+    {
+      if (instP->type == CorObject)
+        corTreeChildAdd(scopesP, corTreeClone(allocP, instP));
+    }
+  }
+
+  if (withLast == false)
+    return;
+
+  for (CorNode* attrP = entityP->value.head; attrP != NULL; attrP = attrP->next)
+  {
+    if (v2Builtin(attrP->name) == true)
+      continue;
+
+    FOR_INSTANCE(instP, attrP)
+    {
+      if ((instP->type != CorObject) || (corTreeLookup(instP, "datasetId") != NULL))
+        continue;
+
+      CorNode* oldP = corTreeLookup(lastP, attrP->name);
+      if (oldP != NULL)
+        corTreeChildRemove(lastP, oldP);
+
+      if (v2Tombstone(instP) == false)
+      {
+        CorNode* copyP = corTreeClone(allocP, instP);
+        copyP->name = attrP->name;
+        corTreeChildAdd(lastP, copyP);
+      }
+    }
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ScopeAt - the entity's service path at a time: its Scope instance of that time, "/" with none
+//
+static const char* v2ScopeAt(CorNode* stP, int64_t at)
+{
+  const char* path   = "/";
+  int64_t     newest = -1;
+
+  for (CorNode* instP = corTreeLookup(stP, "scopes")->value.head; instP != NULL; instP = instP->next)
+  {
+    int64_t ts = instanceTime(instP);
+
+    if ((ts > at) || (ts < newest))
+      continue;
+
+    newest = ts;
+    path   = "/";
+
+    CorNode* valueP = corTreeLookup(instP, "value");
+    if ((valueP != NULL) && (valueP->type == CorArray))
+      valueP = valueP->value.head;
+
+    if ((valueP != NULL) && (valueP->type == CorString) && (strcmp(valueP->value.s, "urn:ngsi-ld:null") != 0) && (corTreeLookup(instP, "deletedAt") == NULL))
+      path = valueP->value.s;
+  }
+
+  return path;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Before - the "before" query for a page's entities: their Scope and each attribute's last instance before the gap.
+// 0: done; 1: again later; -1: refused
+//
+static int v2Before(CorAlloc* allocP, const Fill* fP, CorNode* pageP, V2Fill* v2P)
+{
+  int idsLen = 0;
+
+  for (CorNode* entityP = pageP->value.head; entityP != NULL; entityP = entityP->next)
+  {
+    CorNode* idP = (entityP->type == CorObject) ? corTreeLookup(entityP, "id") : NULL;
+    if ((idP != NULL) && (idP->type == CorString) && (v2TypeWanted(v2P, entityP) == true))
+      idsLen += strlen(idP->value.s) + 1;
+  }
+
+  if (idsLen == 0)
+    return 0;
+
+  char* ids = corAlloc(allocP, idsLen + 1);
+  int   pos = 0;
+
+  for (CorNode* entityP = pageP->value.head; entityP != NULL; entityP = entityP->next)
+  {
+    CorNode* idP = (entityP->type == CorObject) ? corTreeLookup(entityP, "id") : NULL;
+    if ((idP == NULL) || (idP->type != CorString) || (v2TypeWanted(v2P, entityP) == false))
+      continue;
+
+    int len = strlen(idP->value.s);
+    if (pos > 0)
+      ids[pos++] = ',';
+    memcpy(&ids[pos], idP->value.s, len);
+    pos += len;
+  }
+  ids[pos] = 0;
+
+  char* path = corAlloc(allocP, 256);
+  snprintf(path, 256, "/temporal/entities?local=true&options=sysAttrs&timerel=before&timeproperty=modifiedAt&lastN=1&limit=%d", PAGE_ENTITIES);
+  path = queryAdd(allocP, path, "timeAt", v2P->windowStart);
+  path = queryAdd(allocP, path, "id",     ids);
+
+  BrokerAnswer answer;
+  if (brokerRequest(allocP, false, CorVerbGet, path, fP->tenant, NULL, &answer) == false)
+    return 1;
+
+  if (answer.status != 200)
+  {
+    COR_W("a gap's fill: the broker answered %d to %s%s", answer.status, path, ((answer.status >= 500) && (answer.status != 501)) ? " - asked again later" : "");
+    return ((answer.status >= 500) && (answer.status != 501)) ? 1 : -1;
+  }
+
+  if ((answer.body == NULL) || (answer.body->type != CorArray))
+  {
+    COR_W("a gap's fill: the broker's answer to %s is not an array of entities", path);
+    return -1;
+  }
+
+  for (CorNode* entityP = answer.body->value.head; entityP != NULL; entityP = entityP->next)
+  {
+    if (entityP->type == CorObject)
+      v2Remember(allocP, v2P, entityP, true);
+  }
+
+  return 0;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PagePut - a page of the temporal answer made NGSIv2 notification entities, into the journal: one entry 'W' a
+// service path. 0: done; 1: not now (the journal)
+//
+static int v2PagePut(CorAlloc* allocP, const Fill* fP, CorNode* pageP, V2Fill* v2P)
+{
+  CorNode* groupsP = corTreeObject(allocP, NULL);     // service path -> array of entities
+
+  for (CorNode* entityP = pageP->value.head; entityP != NULL; entityP = entityP->next)
+  {
+    CorNode* idP   = (entityP->type == CorObject) ? corTreeLookup(entityP, "id") : NULL;
+    CorNode* typeP = (idP != NULL) ? corTreeLookup(entityP, "type") : NULL;
+
+    if ((typeP != NULL) && (typeP->type == CorArray))
+      typeP = typeP->value.head;
+
+    if ((idP == NULL) || (idP->type != CorString) || (typeP == NULL) || (typeP->type != CorString) || (v2TypeWanted(v2P, entityP) == false))
+      continue;
+
+    v2Remember(allocP, v2P, entityP, false);      // the Scope instances of the page
+
+    CorNode* stP       = v2EntityState(allocP, v2P, idP->value.s);
+    CorNode* lastP     = corTreeLookup(stP, "last");
+    CorNode* emittedP  = corTreeLookup(stP, "emitted");
+
+    for (CorNode* attrP = entityP->value.head; attrP != NULL; attrP = attrP->next)
+    {
+      if ((v2Builtin(attrP->name) == true) || (v2AttrWanted(v2P, attrP->name) == false))
+        continue;
+
+      CorNode* doneP = corTreeLookup(emittedP, attrP->name);
+
+      FOR_INSTANCE(instP, attrP)
+      {
+        int64_t ts = (instP->type == CorObject) ? instanceTime(instP) : 0;
+
+        if ((ts == 0) || (corTreeLookup(instP, "datasetId") != NULL) || ((doneP != NULL) && (ts <= doneP->value.i)))
+          continue;
+
+        CorNode* prevP = corTreeLookup(lastP, attrP->name);
+        CorNode* v2AttrP;
+
+        if (v2Tombstone(instP) == true)
+        {
+          v2AttrP = v2Deleted(allocP, attrP->name, instP, prevP);
+          if (prevP != NULL)
+            corTreeChildRemove(lastP, prevP);
+        }
+        else
+        {
+          v2AttrP = v2Attr(allocP, attrP->name, instP, false);
+          if (prevP != NULL)
+            corTreeChildRemove(lastP, prevP);
+
+          CorNode* copyP = corTreeClone(allocP, instP);
+          copyP->name = attrP->name;
+          corTreeChildAdd(lastP, copyP);
+        }
+
+        if (doneP == NULL)
+        {
+          doneP = corTreeInteger(allocP, attrP->name, ts);
+          corTreeChildAdd(emittedP, doneP);
+        }
+        else
+          doneP->value.i = ts;
+
+        //
+        // The NGSIv2 entity of the notification: id, type and the attribute - in the array of its service path
+        //
+        const char* servicePath = v2ScopeAt(stP, ts);
+        CorNode*    groupP      = corTreeLookup(groupsP, servicePath);
+
+        if (groupP == NULL)
+        {
+          groupP = corTreeArray(allocP, servicePath);
+          corTreeChildAdd(groupsP, groupP);
+        }
+
+        CorNode* v2EntityP = corTreeObject(allocP, NULL);
+        corTreeChildAdd(v2EntityP, corTreeString(allocP, "id",   idP->value.s));
+        corTreeChildAdd(v2EntityP, corTreeString(allocP, "type", typeP->value.s));
+        corTreeChildAdd(v2EntityP, v2AttrP);
+        corTreeChildAdd(groupP, v2EntityP);
+
+        ++v2P->emitted;
+      }
+    }
+  }
+
+  for (CorNode* groupP = groupsP->value.head; groupP != NULL; groupP = groupP->next)
+  {
+    const char* servicePath = groupP->name;
+
+    groupP->name = NULL;                           // rendered as the array alone
+    char* body = corAlloc(allocP, corJsonFastRenderSize(groupP) + 1);
+    int   len  = corJsonFastRender(groupP, body);
+
+    if (journalPut('W', fP, nowNs(), servicePath, body, len) != 0)
+      return 1;
+  }
+
+  return 0;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// fillQuery - the pages of one query into the journal (v2P: of an NGSIv2 selection). 0: done; 1: again later; -1: the
+// broker refused it
+//
+static int fillQuery(CorAlloc* allocP, const Fill* fP, const char* base, ChangeCache* seenP, long long* instancesP, V2Fill* v2P)
 {
   for (int offset = 0; concord.stopping == false; offset += PAGE_ENTITIES)
   {
@@ -454,10 +1188,33 @@ static int fillQuery(CorAlloc* allocP, const Fill* fP, const char* base, ChangeC
       if (newer == 0)
         break;
 
-      if (journalPut('T', fP, nowNs(), answer.text, strlen(answer.text)) != 0)
-        return 1;
+      //
+      // NGSI-LD: the page as it is; NGSIv2: made the notification's entities - after the "before" query of a new page
+      // of entities
+      //
+      if (v2P == NULL)
+      {
+        if (journalPut('T', fP, nowNs(), "", answer.text, strlen(answer.text)) != 0)
+          return 1;
+        *instancesP += newer;
+      }
+      else
+      {
+        if (offsetN == 0)
+        {
+          v2P->stateP = corTreeObject(allocP, NULL);
 
-      *instancesP += newer;
+          int rc = v2Before(allocP, fP, answer.body, v2P);
+          if (rc != 0)
+            return rc;
+        }
+
+        long long before = v2P->emitted;
+        if (v2PagePut(allocP, fP, answer.body, v2P) != 0)
+          return 1;
+        *instancesP += v2P->emitted - before;
+      }
+
       offsetN     += step;
     }
 
@@ -466,6 +1223,76 @@ static int fillQuery(CorAlloc* allocP, const Fill* fP, const char* base, ChangeC
   }
 
   return 1;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// fillSelectionV2 - one NGSIv2 selection's part of a gap: each of its entity selectors, one query each
+//
+// What the fill has seen is the selection's own: an entity an NGSI-LD selection brought too is still made NGSIv2's.
+//
+static int fillSelectionV2(CorAlloc* allocP, const Fill* fP, CorNode* selP, int selectionIx, const char* timeAt, const char* endTimeAt,
+                           long long* instancesP)
+{
+  CorNode* conditionP  = corTreeLookup(selP, "condition");
+  CorNode* expressionP = ((conditionP != NULL) && (conditionP->type == CorObject)) ? corTreeLookup(conditionP, "expression") : NULL;
+
+  if ((expressionP != NULL) && (expressionP->type == CorObject) && (expressionP->value.head != NULL))
+  {
+    COR_W("a gap of tenant '%s': NGSIv2 selection %d not filled - the temporal API has nothing for its condition's expression (q, mq, a geo-query)",
+          fP->tenant, selectionIx);
+    return 0;
+  }
+
+  V2Fill v2;
+  memset(&v2, 0, sizeof(v2));
+  v2.windowStart = timeAt;
+  v2.attrsP      = ((conditionP != NULL) && (conditionP->type == CorObject)) ? corTreeLookup(conditionP, "attrs") : NULL;
+
+  if ((v2.attrsP != NULL) && ((v2.attrsP->type != CorArray) || (v2.attrsP->value.head == NULL)))
+    v2.attrsP = NULL;
+
+  char* query = corAlloc(allocP, 256);
+  snprintf(query, 256, "/temporal/entities?local=true&options=sysAttrs&timerel=between&timeproperty=modifiedAt");
+  query = queryAdd(allocP, query, "timeAt",    timeAt);
+  query = queryAdd(allocP, query, "endTimeAt", endTimeAt);
+
+  CorNode*    entitiesP = corTreeLookup(selP, "entities");
+  int         rc        = 0;
+  ChangeCache seen;
+
+  changeCacheInit(&seen);
+
+  for (CorNode* selectorP = ((entitiesP != NULL) && (entitiesP->type == CorArray)) ? entitiesP->value.head : NULL; (selectorP != NULL) && (rc == 0); selectorP = selectorP->next)
+  {
+    const char* typePattern = memberText(allocP, selectorP, "typePattern");
+    char*       sQuery      = query;
+
+    sQuery = queryAdd(allocP, sQuery, "type",      memberText(allocP, selectorP, "type"));
+    sQuery = queryAdd(allocP, sQuery, "id",        memberText(allocP, selectorP, "id"));
+    sQuery = queryAdd(allocP, sQuery, "idPattern", memberText(allocP, selectorP, "idPattern"));
+
+    v2.typeReOn = false;
+    if ((typePattern != NULL) && (typePattern[0] != 0))
+    {
+      if (regcomp(&v2.typeRe, typePattern, REG_EXTENDED | REG_NOSUB) != 0)
+      {
+        COR_W("a gap of tenant '%s': NGSIv2 selection %d, typePattern '%s' is no regular expression - not filled", fP->tenant, selectionIx, typePattern);
+        continue;
+      }
+      v2.typeReOn = true;
+    }
+
+    rc = fillQuery(allocP, fP, sQuery, &seen, instancesP, &v2);
+
+    if (v2.typeReOn == true)
+      regfree(&v2.typeRe);
+  }
+
+  changeCacheRelease(&seen);
+  return rc;
 }
 
 
@@ -483,13 +1310,8 @@ static int fillOne(CorAlloc* allocP, const Fill* fP)
     return 1;
 
   char* selectionV[64];
-  int   selections = subsSelectionsLd(allocP, selectionV, 64);
-
-  if (selections == 0)
-  {
-    COR_W("a gap of tenant '%s' is not filled: no NGSI-LD selection (NGSIv2 has no temporal API)", fP->tenant);
-    return -1;
-  }
+  bool  v2V[64];
+  int   selections = subsSelections(allocP, selectionV, v2V, 64);
 
   char timeAt[64];
   char endTimeAt[64];
@@ -510,6 +1332,12 @@ static int fillOne(CorAlloc* allocP, const Fill* fP)
 
     if ((selP == NULL) || (selP->type != CorObject))
       continue;
+
+    if (v2V[sIx] == true)
+    {
+      rc = fillSelectionV2(allocP, fP, selP, sIx, timeAt, endTimeAt, &instances);
+      continue;
+    }
 
     char* query = corAlloc(allocP, 256);
     snprintf(query, 256, "/temporal/entities?local=true&options=sysAttrs&timerel=between&timeproperty=modifiedAt");
@@ -533,7 +1361,7 @@ static int fillOne(CorAlloc* allocP, const Fill* fP)
 
     if ((entitiesP == NULL) || (entitiesP->type != CorArray) || (entitiesP->value.head == NULL))
     {
-      rc = fillQuery(allocP, fP, query, &seen, &instances);
+      rc = fillQuery(allocP, fP, query, &seen, &instances, NULL);
       continue;
     }
 
@@ -548,7 +1376,7 @@ static int fillOne(CorAlloc* allocP, const Fill* fP)
       sQuery = queryAdd(allocP, sQuery, "id",        memberText(allocP, selectorP, "id"));
       sQuery = queryAdd(allocP, sQuery, "idPattern", memberText(allocP, selectorP, "idPattern"));
 
-      rc = fillQuery(allocP, fP, sQuery, &seen, &instances);
+      rc = fillQuery(allocP, fP, sQuery, &seen, &instances, NULL);
     }
   }
 
@@ -560,7 +1388,7 @@ static int fillOne(CorAlloc* allocP, const Fill* fP)
   char count[32];
   int  countLen = snprintf(count, sizeof(count), "%lld", instances);
 
-  if (journalPut('F', fP, fP->to, count, countLen) != 0)
+  if (journalPut('F', fP, fP->to, "", count, countLen) != 0)
     return 1;
 
   char fromText[64];

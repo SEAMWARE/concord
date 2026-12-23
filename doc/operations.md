@@ -87,7 +87,7 @@ The Docker image's health check is this endpoint.
 | `W: ... a notification over the size limit was refused (413)` | an entity of more than 16 MiB: a gap |
 | `I: ... the gap of tenant '...' from ... to ... filled from the broker's history: N attribute instance(s)` | a gap filled |
 | `W: ... a gap's fill: the broker answered N to /temporal/entities?...` | 5xx: asked again later; anything else: the gap is not filled (a broker without the temporal API, a query it refuses) |
-| `W: ... a gap of tenant '...' is not filled: no NGSI-LD selection` | NGSIv2 selections only: no temporal API to fill from |
+| `W: ... NGSIv2 selection N not filled - the temporal API has nothing for its condition's expression` | an NGSIv2 selection whose condition has `q`, `mq` or a geo-query: its part of a gap is not filled |
 | `E: ...` | anything that is an error |
 
 ## The history's gaps

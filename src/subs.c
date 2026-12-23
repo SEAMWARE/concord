@@ -1233,9 +1233,9 @@ void subsStop(void)
 
 // -----------------------------------------------------------------------------
 //
-// subsSelectionsLd - a copy, in allocP, of each NGSI-LD selection's selecting members (a JSON object as text)
+// subsSelections - a copy, in allocP, of each selection's selecting members (a JSON object as text), and its API
 //
-int subsSelectionsLd(CorAlloc* allocP, char** jsonV, int max)
+int subsSelections(CorAlloc* allocP, char** jsonV, bool* v2V, int max)
 {
   int n = 0;
 
@@ -1243,12 +1243,13 @@ int subsSelectionsLd(CorAlloc* allocP, char** jsonV, int max)
 
   for (int ix = 0; (ix < selections) && (n < max); ix++)
   {
-    if ((selectionV[ix].v2 == true) || (selectionV[ix].json == NULL))
+    if (selectionV[ix].json == NULL)
       continue;
 
     int len = strlen(selectionV[ix].json);
     jsonV[n] = corAlloc(allocP, len + 1);
     memcpy(jsonV[n], selectionV[ix].json, len + 1);
+    v2V[n]   = selectionV[ix].v2;
     ++n;
   }
 

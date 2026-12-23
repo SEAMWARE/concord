@@ -56,8 +56,8 @@ unchanged. The attributes that did not change come with the key of their earlier
 ## Filling a gap
 
 A broker with the temporal API (TS 104-175, clause 11) keeps what a gap missed. When a gap closes, concord asks it
-for the changes of the gap's time, for each NGSI-LD selection - its entity selectors, `q`, `geoQ`, `scopeQ`, `lang`,
-`datasetId`:
+for the changes of the gap's time, for each selection - an NGSI-LD one's entity selectors, `q`, `geoQ`, `scopeQ`,
+`lang`, `datasetId`; an NGSIv2 one's [below](#ngsiv2):
 
     GET /ngsi-ld/v1/temporal/entities?local=true&options=sysAttrs&timerel=between&timeproperty=modifiedAt
                                       &timeAt=<gapFrom - margin>&endTimeAt=<gap end + margin>&...
@@ -74,7 +74,8 @@ has its attribute changes in the history; a gap without one has not.
 - **Entity deletions are not filled.** The temporal representation keeps an attribute's deletion
   (`urn:ngsi-ld:null` and `deletedAt`, TS 104-175 5.3.2.5), not an entity's.
 - **`watchedAttributes`** is not part of the query: every change of a selected entity is filled.
-- **NGSIv2** selections are not filled: NGSIv2 has no temporal API.
+- **NGSIv2** selections are filled from coraine's history ([below](#ngsiv2)); a broker without the NGSI-LD temporal
+  API (Orion) leaves them unfilled.
 - **What the broker holds**: a history kept for less time than the gap gives fewer changes, a broker that keeps none
   and answers gives none; the `gapFilled` record says how many it gave.
 - **A broker that cannot answer the query** - no temporal API (404, 501; coraine without `--troe`: 422), a query it
@@ -85,6 +86,25 @@ has its attribute changes in the history; a gap without one has not.
   start at the next: its records come again, with their keys.
 
 `--noGapFill` turns filling off.
+
+### NGSIv2
+
+coraine serves its NGSI-LD entities through NGSIv2 too, and keeps their history: concord fills an NGSIv2 selection's
+gap from the same temporal API, and makes each attribute instance the broker gives the NGSIv2 notification it would
+have had - so its record is the notification's, with the same key - as coraine's NGSIv2 shows an NGSI-LD attribute:
+
+- **The tenant** is the `Fiware-Service`; **the service path** the entity's Scope at the change's time (`/` with
+  none). The Scope, and the attribute's instance before a deletion, come from one more query a page of entities: the
+  last instance of each attribute before the gap (`timerel=before`, `lastN=1`).
+- **The attribute's type**: its `valueType`, else by its form (`Number`, `Text`, `Boolean`, `StructuredValue`, `None`,
+  `DateTime`, `geo:json`, `Relationship`, ...); a `geo:point`, `geo:line`, `geo:polygon`, `geo:box` as its
+  `"lat, lon"` points. Its metadata: the sub-attributes, `unitCode`, `observedAt`.
+- **The times** `dateCreated`, `dateModified`, `dateDeleted` cut to milliseconds, as NGSIv2 shows them. An attribute
+  deleted has the times of its instance before the deletion.
+- **The selection**: its entities' `id`, `idPattern` and `type` are the query's, a `typePattern` is applied to the
+  answer, `condition.attrs` keeps those attributes. A condition with an `expression` (`q`, `mq`, a geo-query) is not
+  filled - the temporal API has nothing for NGSIv2's - and concord logs it. An instance with a `datasetId` is no
+  NGSIv2 attribute: not filled.
 
 ## Duplicates
 
@@ -116,5 +136,7 @@ their `modifiedAt` (`observedAt` for a measurement's own time); a reader that ne
 
 [`test/e2e-guarantees.sh`](testing.md) forces each case: a sink down while updates come; concord stopped and started; a
 torn journal tail; a full journal, and the gap it leaves; the broker down and back without its subscriptions; concord
-started before its broker. [`test/e2e-fill.sh`](testing.md) fills gaps from a broker that keeps history. Each check
+started before its broker. [`test/e2e-fill.sh`](testing.md) fills gaps from a broker that keeps history, and
+[`test/e2e-v2-fill.sh`](testing.md) an NGSIv2 gap: each filled record equal to the one a running concord made of the
+notification. Each check
 was shown to fail against code without the behaviour it tests.
