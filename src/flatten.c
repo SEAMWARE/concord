@@ -943,9 +943,12 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
   // are older than what the notifications after the gap brought - written as changes that came late - and an
   // instance a notification already brought is its newest, and makes no record again.
   //
+  //
+  // 'W' is an NGSIv2 selection's page, made the notification's entities (filler.c): an array of them, too
+  //
   CorNode* dataP = NULL;
 
-  if (envP->kind == 'T')
+  if ((envP->kind == 'T') || (envP->kind == 'W'))
   {
     if ((rootP == NULL) || (rootP->type != CorArray))
     {
@@ -973,7 +976,7 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
 
   for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)
   {
-    int rc = (envP->kind == 'V') ? entityFlattenV2(&f, entityP) : entityFlatten(&f, entityP);
+    int rc = ((envP->kind == 'V') || (envP->kind == 'W')) ? entityFlattenV2(&f, entityP) : entityFlatten(&f, entityP);
     if (rc != 0)
       return -1;
   }

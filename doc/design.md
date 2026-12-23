@@ -17,7 +17,7 @@ delivery thread per sink, the subscription checker, and the gap filler.
 ## The listener
 
 `POST /notify/<source>` copies the body into an **envelope** - a version byte, the time it was received, the kind
-(`N` an NGSI-LD notification, `V` an NGSIv2 one, `G` a gap, `T` a page of a gap's fill, `F` a gap filled), the tenant (`NGSILD-Tenant`, or NGSIv2's `Fiware-Service`),
+(`N` an NGSI-LD notification, `V` an NGSIv2 one, `G` a gap, `T` a page of a gap's fill, `W` the same for an NGSIv2 selection, `F` a gap filled), the tenant (`NGSILD-Tenant`, or NGSIv2's `Fiware-Service`),
 the source, NGSIv2's service path (`Fiware-ServicePath`) - queues it, and suspends the connection. NGSIv2's come to
 `POST /notify/<source>/v2`, the URL concord wrote into its NGSIv2 subscriptions. The connection is suspended:
 the event loop never waits for a disk. If the tenant has an open gap, a gap envelope is queued just before it.
@@ -91,22 +91,26 @@ in the journal directory first (a line each: from, to, tenant; written as a curs
 two leaves no gap unfilled; the same gap written again, after its batch was refused, is the one fill, to its later
 end. The filler thread takes the gaps from that list, one at a time:
 
-1. for each NGSI-LD selection, and each of its entity selectors (the temporal API takes one id pattern and one list
+1. for each selection, and each of its entity selectors (the temporal API takes one id pattern and one list
    of types), `GET /temporal/entities` with the selector, the selection's `q`, `geoQ`, `scopeQ`, `lang` and
-   `datasetId`, `local=true`, `options=sysAttrs`, and the gap's time by `modifiedAt`, widened by `--gapMargin`;
+   `datasetId` (an NGSIv2 selection: the selector's `id`, `idPattern`, `type`), `local=true`, `options=sysAttrs`, and
+   the gap's time by `modifiedAt`, widened by `--gapMargin`;
 2. pages: `limit` 20 entities and `offset`; in each entity page, `firstN` 100 instances an attribute and `offsetN`
    (TS 104-176 6.4.7.3). The instance pages go on while a page brings an instance newer than the newest the fill has
    seen of its attribute instance - a broker may answer an `offsetN` past the end with the last instance again, or
    cap `firstN` lower. The next `offsetN` is the largest count of one attribute instance in the page, so none is
    skipped;
 3. each page that brings something new goes into the journal as it came (`T`), and at the end, `F`: the gap filled,
-   with the number of instances;
+   with the number of instances. An NGSIv2 selection's page is made the NGSIv2 notification's entities first, one an
+   attribute instance, and goes in as `W`, an entry a service path - after one more query a page of entities, the
+   last instance of each attribute before the gap (`timerel=before`, `lastN=1`), for the entity's Scope and the
+   instance before a deletion ([NGSIv2](guarantees.md#ngsiv2));
 4. the gap leaves the fills file.
 
 A sink makes a `T` page's records as a notification's: the temporal representation is an entity whose attributes
 are arrays of instances, which the change detection takes one by one - an instance older than the newest it has
 seen is a change that came late, and written; the newest itself, brought by a notification already, makes no
-record. A broker that does not answer, or answers 5xx, is asked again (1 s, doubling to 60 s); any other answer
+record. A `W` page's records are an NGSIv2 notification's, by the same code. A broker that does not answer, or answers 5xx, is asked again (1 s, doubling to 60 s); any other answer
 leaves the gap unfilled, logged.
 
 ## Stopping

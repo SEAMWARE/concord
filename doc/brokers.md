@@ -41,6 +41,7 @@ What it uses:
 | the builtin metadata `dateCreated`, `dateModified`, `actionType` | the times, and a changed attribute from an unchanged one |
 | the builtin attribute `alterationType` | an entity deletion |
 | `Fiware-Service`, `Fiware-ServicePath` (`/#` for the subscriptions) | tenants, and the service path of every record |
+| NGSI-LD's `GET /temporal/entities` (coraine) | [filling an NGSIv2 gap](guarantees.md#ngsiv2): the history of the entities NGSIv2 serves, made NGSIv2 notifications; Orion has none - its gaps are not filled |
 
 What the two tested brokers notify:
 

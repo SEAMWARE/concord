@@ -48,9 +48,9 @@ extern int64_t  subsGapTake(const char* tenant);
 extern void     subsGapOpen(const char* tenant, int64_t from);
 
 //
-// subsSelectionsLd - a copy, in allocP, of each NGSI-LD selection's selecting members (entities, q, geoQ, ...: a JSON
-// object as text); returns how many. NGSIv2 selections are left out: NGSIv2 has no temporal API to fill a gap from.
+// subsSelections - a copy, in allocP, of each selection's selecting members (NGSI-LD: entities, q, geoQ, ...; NGSIv2: its
+// subject, entities and condition - a JSON object as text), and whether it is an NGSIv2 one (v2V); returns how many
 //
-extern int      subsSelectionsLd(CorAlloc* allocP, char** jsonV, int max);
+extern int      subsSelections(CorAlloc* allocP, char** jsonV, bool* v2V, int max);
 
 #endif  // CONCORD_SUBS_H_
