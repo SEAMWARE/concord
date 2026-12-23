@@ -10,7 +10,9 @@
 #   1  concord stopped; meanwhile three updates, an attribute deleted, an entity created; concord started: the gap
 #      record, then the changes of the gap - each update, the deletion, the new entity - then one gapFilled record with
 #      the gap's gapFrom and receivedAt; the change that closed the gap written once (a fill brings it again: the
-#      same key, no record)
+#      same key, no record). In the same gap an attribute with a sub-attribute, then updated through NGSI-LD and
+#      NGSIv2: filled with its sub-attribute, createdAt and modifiedAt once in it (coraine before corNgsild#206 wrote
+#      a second pair at a v2 update, and its history keeps both: concord keeps the first)
 #   2  more than one page: 25 entities created and one of them updated 150 times while concord is stopped (the fill's
 #      pages hold 20 entities, 100 instances an attribute): every change filled
 #   3  concord stopped in the middle of a fill (--testFillDelay): the gap is kept in "fills" in the journal directory;
@@ -120,7 +122,9 @@ trap cleanup EXIT
 # The broker runs from a copy named coraine-e2e: a "killall coraine" does not reach it (CI: the image's wrapper)
 #
 brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"
-brokerStart --database corDB --troe corDB --dbDir "$brokerDb"
+brokerStart --database corDB --troe corDB --dbDir "$brokerDb" --apiPlugins ngsiv2
+v2=yes        # a coraine without its ngsiv2 API plugin (release image up to 0.11.1): case 1's NGSIv2 update not made
+command grep -q "API plugin 'ngsiv2'.*not found" "$work/coraine.out" && { v2=no; brokerStop; brokerStart --database corDB --troe corDB --dbDir "$brokerDb"; }
 
 concordStart
 check "a create" "$(req POST /entities '{"id":"urn:ngsi-ld:Machine:M1","type":"Machine","temp":{"type":"Property","value":1},"name":{"type":"Property","value":"a"}}')" "201"
@@ -134,6 +138,10 @@ concordStop
 temp 101; temp 102; temp 103
 req DELETE /entities/urn:ngsi-ld:Machine:M1/attrs/name > /dev/null
 req POST /entities '{"id":"urn:ngsi-ld:Machine:M2","type":"Machine","temp":{"type":"Property","value":7}}' > /dev/null
+req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs '{"speed":{"type":"Property","value":5,"accuracy":{"type":"Property","value":0.5}}}' > /dev/null
+req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs/speed '{"type":"Property","value":6}' > /dev/null
+[ $v2 = yes ] && check "1: the NGSIv2 update" "$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "http://localhost:$brokerPort/v2/entities/urn:ngsi-ld:Machine:M1/attrs" \
+                                   -H 'Content-Type: application/json' --data-binary '{"speed":{"type":"Number","value":7}}')" "204"
 concordStart
 through=$(untilThrough 200)
 check "1: a change after the restart came through" "$([ "$through" != none ] && echo yes)" "yes"
@@ -153,6 +161,17 @@ ix = {k: [i for i, r in enumerate(R) if p(r)] for k, p in (("gap", lambda r: r["
 print(ix["gap"][0] < min(ix["changes"]) and max(ix["changes"]) < ix["filled"][0])')" "True"
 check "1: gapFilled counts the instances the broker gave" "$(py 'print([r for r in R if r["op"] == "gapFilled"][0]["value"] >= 5)')" "True"
 check "1: the change that closed the gap: once" "$(command grep -c "\"value\":$through[,}]" "$records")" "1"
+check "1: the sub-attribute filled, each update" "$(py '
+print(" ".join(sorted({str(r["value"]) + ":" + str(r["subAttrs"]["accuracy"]["value"]) for r in R if r.get("attr") == "speed"})))')" \
+      "5:0.5 6:0.5$([ $v2 = yes ] && echo ' 7:0.5')"
+check "1: its createdAt and modifiedAt once each" "$(command grep '"attr":"speed"' "$records" | python3 -I -c '
+import sys, json
+def names(pairs):
+  k = [n for n, v in pairs]
+  if len(k) != len(set(k)): print("twice:", k); sys.exit()
+  return dict(pairs)
+for l in sys.stdin: json.loads(l, object_pairs_hook=names)
+print("once")')" "once"
 check "1: a key twice is the same record twice" "$(py '
 seen = {}
 for r in R:
