@@ -100,18 +100,17 @@ end. The filler thread takes the gaps from that list, one at a time:
    seen of its attribute instance - a broker may answer an `offsetN` past the end with the last instance again, or
    cap `firstN` lower. The next `offsetN` is the largest count of one attribute instance in the page, so none is
    skipped;
-3. each page that brings something new goes into the journal as it came (`T`), and at the end, `F`: the gap filled,
-   with the number of instances. An NGSIv2 selection's page is made the NGSIv2 notification's entities first, one an
-   attribute instance, and goes in as `W`, an entry a service path - after one more query a page of entities, the
-   last instance of each attribute before the gap (`timerel=before`, `lastN=1`), for the entity's Scope and the
-   instance before a deletion ([NGSIv2](guarantees.md#ngsiv2));
+3. each page that brings something new is made the notification's entities, one an attribute instance - after one
+   more query a page of entities, the last instance of each attribute before the gap (`timerel=before`, `lastN=1`),
+   for the entity's Scope and the instance before a deletion - and an entity deleted after its instances. It goes into
+   the journal as `T` (NGSI-LD), or as `W`, an entry a service path (NGSIv2, [NGSIv2](guarantees.md#ngsiv2)); at the
+   end, `F`: the gap filled, with the number of instances;
 4. the gap leaves the fills file.
 
-A sink makes a `T` page's records as a notification's: the temporal representation is an entity whose attributes
-are arrays of instances, which the change detection takes one by one - an instance older than the newest it has
-seen is a change that came late, and written; the newest itself, brought by a notification already, makes no
-record. A `W` page's records are an NGSIv2 notification's, by the same code. A broker that does not answer, or answers 5xx, is asked again (1 s, doubling to 60 s); any other answer
-leaves the gap unfilled, logged.
+A sink makes a `T` page's records as an NGSI-LD notification's, a `W` page's as an NGSIv2 notification's, by the
+same code: an instance older than the newest the change detection has seen is a change that came late, and written;
+the newest itself, brought by a notification already, makes no record. A broker that does not answer, or answers
+5xx, is asked again (1 s, doubling to 60 s); any other answer leaves the gap unfilled, logged.
 
 ## Stopping
 

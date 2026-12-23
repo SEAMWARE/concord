@@ -95,7 +95,7 @@ The Docker image's health check is this endpoint.
 Every gap is a record in every sink (`op` `gap`, `gapFrom`, `receivedAt`). A reader that needs to know whether the
 history of a time range is complete looks for gap records in it. Where the broker keeps history (its temporal API),
 concord fills each gap from it, and a `gapFilled` record with the same `gapFrom` and `receivedAt` follows the gap's
-changes; entity deletions are not filled ([Filling a gap](guarantees.md#filling-a-gap)).
+changes ([Filling a gap](guarantees.md#filling-a-gap)).
 
 ## Upgrading
 

@@ -62,17 +62,21 @@ for the changes of the gap's time, for each selection - an NGSI-LD one's entity 
     GET /ngsi-ld/v1/temporal/entities?local=true&options=sysAttrs&timerel=between&timeproperty=modifiedAt
                                       &timeAt=<gapFrom - margin>&endTimeAt=<gap end + margin>&...
 
-and writes what the broker gives: the attribute changes of the gap - updates and attribute deletions - as records,
-each with the key a notification of it would have given, and then a **`gapFilled`** record, with the gap's
-`gapFrom` and `receivedAt` and the number of attribute instances the broker gave. A gap with its `gapFilled` record
-has its attribute changes in the history; a gap without one has not.
+and writes what the broker gives: the changes of the gap - updates, attribute deletions, entity deletions - as records,
+each made from the notification it would have been, with its key and its content, and then a **`gapFilled`** record,
+with the gap's `gapFrom` and `receivedAt` and the number of attribute instances the broker gave. A gap with its
+`gapFilled` record has its changes in the history; a gap without one has not.
 
 - **The margin**, `--gapMargin` (1 s) on each side: a gap is timed by concord's clock, a change by the broker's. A
   change of the margin that concord had taken in comes again, with its key; the newest of an attribute, not at all.
 - **Order**: a fill's records come after the notification that closed the gap - changes that arrived late
   ([Order](#order)).
-- **Entity deletions are not filled.** The temporal representation keeps an attribute's deletion
-  (`urn:ngsi-ld:null` and `deletedAt`, TS 104-175 5.3.2.5), not an entity's.
+- **What a notification has and the history has not** comes from one more query a page of entities: the last
+  instance of each attribute before the gap (`timerel=before`, `lastN=1`). The entity's Scope at each change's time
+  (NGSI-LD's `scope`, NGSIv2's service path); an attribute deleted, with the `createdAt` and `modifiedAt` of its value
+  before (the history keeps the deletion as `urn:ngsi-ld:null` and `deletedAt`, TS 104-175 5.3.2.5); an entity
+  deleted, with its `createdAt` and, as `modifiedAt`, its last change before the deletion.
+- **Entity deletions** are filled where the broker's temporal answer gives the entity's `deletedAt` (coraine does).
 - **`watchedAttributes`** is not part of the query: every change of a selected entity is filled.
 - **NGSIv2** selections are filled from coraine's history ([below](#ngsiv2)); a broker without the NGSI-LD temporal
   API (Orion) leaves them unfilled.
@@ -94,13 +98,14 @@ gap from the same temporal API, and makes each attribute instance the broker giv
 have had - so its record is the notification's, with the same key - as coraine's NGSIv2 shows an NGSI-LD attribute:
 
 - **The tenant** is the `Fiware-Service`; **the service path** the entity's Scope at the change's time (`/` with
-  none). The Scope, and the attribute's instance before a deletion, come from one more query a page of entities: the
-  last instance of each attribute before the gap (`timerel=before`, `lastN=1`).
+  none; the first of several).
 - **The attribute's type**: its `valueType`, else by its form (`Number`, `Text`, `Boolean`, `StructuredValue`, `None`,
   `DateTime`, `geo:json`, `Relationship`, ...); a `geo:point`, `geo:line`, `geo:polygon`, `geo:box` as its
   `"lat, lon"` points. Its metadata: the sub-attributes, `unitCode`, `observedAt`.
 - **The times** `dateCreated`, `dateModified`, `dateDeleted` cut to milliseconds, as NGSIv2 shows them. An attribute
-  deleted has the times of its instance before the deletion.
+  deleted has the times of its instance before the deletion. An entity deleted is the builtin attributes
+  `alterationType` (`entityDelete`), `dateDeleted`, `dateCreated` and `dateModified`, as concord's deletions
+  subscription has them.
 - **The selection**: its entities' `id`, `idPattern` and `type` are the query's, a `typePattern` is applied to the
   answer, `condition.attrs` keeps those attributes. A condition with an `expression` (`q`, `mq`, a geo-query) is not
   filled - the temporal API has nothing for NGSIv2's - and concord logs it. An instance with a `datasetId` is no

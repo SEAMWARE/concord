@@ -393,8 +393,57 @@ typedef struct Flatten
   FlattenRecordCb   recordCb;
   void*             ctx;
   Envelope*         envP;          // in allocP: the records point at its tenant and source
+  const char*       scope;         // NGSI-LD: the Scope of the entity being flattened; NULL: none
   int               records;
 } Flatten;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// joinedStrings - a string as it is; an array of strings joined with commas (several types, a Scope of several);
+// NULL: neither, or an empty array
+//
+static const char* joinedStrings(CorAlloc* allocP, CorNode* nodeP)
+{
+  if (nodeP == NULL)
+    return NULL;
+
+  if (nodeP->type == CorString)
+    return nodeP->value.s;
+
+  if (nodeP->type != CorArray)
+    return NULL;
+
+  int len = 0;
+  for (CorNode* itemP = nodeP->value.head; itemP != NULL; itemP = itemP->next)
+  {
+    if (itemP->type == CorString)
+      len += strlen(itemP->value.s) + 1;
+  }
+
+  if (len == 0)
+    return NULL;
+
+  char* joined = corAlloc(allocP, len + 1);
+  int   pos    = 0;
+
+  for (CorNode* itemP = nodeP->value.head; itemP != NULL; itemP = itemP->next)
+  {
+    if (itemP->type != CorString)
+      continue;
+
+    if (pos > 0)
+      joined[pos++] = ',';
+
+    int itemLen = strlen(itemP->value.s);
+    memcpy(&joined[pos], itemP->value.s, itemLen);
+    pos += itemLen;
+  }
+  joined[pos] = 0;
+
+  return joined;
+}
 
 
 
@@ -409,6 +458,7 @@ static void recordInit(Flatten* fP, ConcordRecord* recP, const char* entityId, c
   recP->source     = fP->envP->source;
   recP->tenant     = (fP->envP->tenant[0] != 0) ? fP->envP->tenant : NULL;
   recP->servicePath = (fP->envP->servicePath[0] != 0) ? fP->envP->servicePath : NULL;
+  recP->scope      = fP->scope;
   recP->entityId   = entityId;
   recP->entityType = entityType;
   recP->receivedAt = fP->envP->receivedAt;
@@ -601,42 +651,11 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
   }
 
   //
-  // The type: a string, or an array of them (several types) - joined with commas
+  // The type and the Scope: an entity's own members, on each of its records, as the id is
   //
-  const char* entityType = NULL;
-  CorNode*    typeP      = corTreeLookup(entityP, "type");
+  const char* entityType = joinedStrings(fP->allocP, corTreeLookup(entityP, "type"));
 
-  if ((typeP != NULL) && (typeP->type == CorString))
-    entityType = typeP->value.s;
-  else if ((typeP != NULL) && (typeP->type == CorArray))
-  {
-    int len = 0;
-    for (CorNode* tP = typeP->value.head; tP != NULL; tP = tP->next)
-    {
-      if (tP->type == CorString)
-        len += strlen(tP->value.s) + 1;
-    }
-
-    char* joined = corAlloc(fP->allocP, len + 1);
-    int   pos    = 0;
-
-    joined[0] = 0;
-    for (CorNode* tP = typeP->value.head; tP != NULL; tP = tP->next)
-    {
-      if (tP->type != CorString)
-        continue;
-
-      if (pos > 0)
-        joined[pos++] = ',';
-
-      int tLen = strlen(tP->value.s);
-      memcpy(&joined[pos], tP->value.s, tLen);
-      pos += tLen;
-    }
-    joined[pos] = 0;
-
-    entityType = joined;
-  }
+  fP->scope = joinedStrings(fP->allocP, corTreeLookup(entityP, "scope"));
 
   //
   // The entity deleted
@@ -663,7 +682,7 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
   {
     const char* name = attrP->name;
 
-    if ((strcmp(name, "id") == 0) || (strcmp(name, "type") == 0) || (strcmp(name, "@context") == 0) ||
+    if ((strcmp(name, "id") == 0) || (strcmp(name, "type") == 0) || (strcmp(name, "@context") == 0) || (strcmp(name, "scope") == 0) ||
         (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0))
       continue;
 
@@ -879,6 +898,7 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
   f.allocP   = allocP;
   f.recordCb = recordCb;
   f.ctx      = ctx;
+  f.scope    = NULL;
   f.records  = 0;
 
   //
@@ -939,12 +959,10 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
   CorNode* rootP = corJsonParse(jsonP, body);
 
   //
-  // A page of a gap's fill is the broker's answer to a temporal query: the array of entities itself. Its instances
-  // are older than what the notifications after the gap brought - written as changes that came late - and an
-  // instance a notification already brought is its newest, and makes no record again.
-  //
-  //
-  // 'W' is an NGSIv2 selection's page, made the notification's entities (filler.c): an array of them, too
+  // A page of a gap's fill ('T' NGSI-LD, 'W' NGSIv2) is the broker's answer to a temporal query made the notification's
+  // entities (filler.c): an array of them. Its instances are older than what the notifications after the gap brought -
+  // written as changes that came late - and an instance a notification already brought is its newest, and makes no
+  // record again.
   //
   CorNode* dataP = NULL;
 

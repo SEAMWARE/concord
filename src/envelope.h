@@ -26,9 +26,9 @@
 //   byte 0       ENVELOPE_VERSION
 //   bytes 1-8    receivedAt, int64 nanoseconds, little-endian
 //   byte 9       kind: 'N' / 'V' a notification, 'G' a gap (no body: the history has a hole from gapFrom to receivedAt),
-//                'T' a page of the broker's temporal answer for a gap (the body: an array of entities, temporal
-//                representation), 'W' the same for an NGSIv2 selection, made NGSIv2 notification entities (an array of
-//                them, all of the entry's service path), 'F' the gap filled (receivedAt and gapFrom are the gap's; the body: the number of
+//                'T' a page of the broker's temporal answer for a gap, made NGSI-LD notification entities (the body:
+//                an array of them), 'W' the same for an NGSIv2 selection, made NGSIv2 notification entities (all of the
+//                entry's service path), 'F' the gap filled (receivedAt and gapFrom are the gap's; the body: the number of
 //                attribute instances the broker gave, as decimal text)
 //   bytes 10-17  gapFrom (kinds 'G' and 'F'; 'T' and 'W': the gap's), else 0
 //   2 + n        tenant (length, then the bytes; length 0: the default tenant)
