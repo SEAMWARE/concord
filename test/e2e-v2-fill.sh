@@ -15,11 +15,15 @@
 #      path and the deleted attribute's times are from before the gap: the fill's "before" query); an entity in /floor1 created with an attribute of each kind (metadata,
 #      geo:point, geo:json, an application's type, Boolean, StructuredValue, DateTime, Relationship, Text, None), its
 #      temperature updated twice (the metadata kept), an attribute deleted; an entity in /floor2; an entity in /floor3,
-#      moved to /floor4 (its NGSI-LD Scope), updated and deleted; the /floor0 entity deleted
+#      moved to /floor4 (its NGSI-LD Scope), updated and deleted; the /floor0 entity deleted; through NGSI-LD, an entity
+#      and an attribute instance of another that expire (expiresAt), read after it: coraine removes them at that read,
+#      reported as deletions
 #   2  "fill" started: one gap, one gapFilled; each change of the gap (NGSIv2's records and NGSI-LD's): a record equal to
 #      live's (but key, source and receivedAt - the source is the other concord's), and no record live has not; the
 #      change that closed the gap written once (the fill brings it again: the same key, no record); a key twice is the
-#      same record twice; NGSI-LD's records with the entity's Scope of the time, and none a "scope" attribute
+#      same record twice; NGSI-LD's records with the entity's Scope of the time, and none a "scope" attribute; the
+#      expiries a deletion each, once an API; expiresAt - the entity's (entityExpiresAt) and the instance's - on the
+#      NGSI-LD records, no attribute and no sub-attribute
 #
 #   3  a second gap, each attribute changed once in it (the NGSI-LD selection's fill has seen every instance: only a
 #      fill of the NGSIv2 selection's own finds them new): filled, equal to live's
@@ -127,9 +131,18 @@ check "1 E3 updated in /floor4"   "$(v2 PATCH /entities/$E3/attrs /floor4 '{"tem
 sleep 0.1
 check "1 E3 deleted"              "$(v2 DELETE /entities/$E3 /floor4)" 204
 check "1 E0 deleted"              "$(v2 DELETE /entities/$E0 /floor0)" 204
+LD=http://localhost:$brokerPort/ngsi-ld/v1
+ld()     { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$LD$2" -H 'NGSILD-Tenant: acme' ${3:+-H 'Content-Type: application/json' --data-binary "$3"}; }
+expires=$(date -u -d '+2 seconds' +%FT%T.%3NZ)
+check "1 E4 created in /floor5, expiring" "$(ld POST /entities '{"id":"urn:ngsi-ld:Room:R4","type":"Room","scope":"/floor5","expiresAt":"'$expires'","temperature":{"type":"Property","value":4}}')" 201
+check "1 E5 created in /floor5, an attribute expiring" "$(ld POST /entities '{"id":"urn:ngsi-ld:Room:R5","type":"Room","scope":"/floor5",
+  "temperature":{"type":"Property","value":5},"visitor":{"type":"Property","value":"v","expiresAt":"'$expires'"}}')" 201
+sleep 2.5
+check "1 E4 read after its expiry: gone"           "$(ld GET /entities/urn:ngsi-ld:Room:R4)" 404
+check "1 E5 read after the expiry: there"          "$(ld GET /entities/urn:ngsi-ld:Room:R5)" 200
 sleep 1.5
 gapChanges=$(all live)
-check "1 live has them, through NGSIv2: 2 + 11 + 2 + 1 + 1 + 3 + 1" "$(($(count live) - 2))" 21
+check "1 live has them, through NGSIv2: 2 + 11 + 2 + 1 + 1 + 3 + 1 + 2 + 3" "$(($(count live) - 2))" 26
 check "1 live's NGSI-LD record of E3 after the move: Scope /floor4" "$(python3 -I -c '
 import json, sys
 print([r.get("scope") for r in map(json.loads, open(sys.argv[1])) if "servicePath" not in r and r.get("entityId") == sys.argv[2] and r.get("value") == 2])' \
@@ -172,7 +185,22 @@ import json, sys
 R = [json.loads(l) for p in sys.argv[1:] for l in open(p)]
 ld = [r for r in R if "servicePath" not in r and r["op"] == "updated"]
 print(sum(1 for r in R if r.get("attr") == "scope"), sorted({r.get("scope") for r in ld}))' "$work/live/records.jsonl" "$work/fill/records.jsonl")" \
-  "0 ['/floor0', '/floor1', '/floor2', '/floor3', '/floor4']"
+  "0 ['/floor0', '/floor1', '/floor2', '/floor3', '/floor4', '/floor5']"
+check "2 the expiries: a deletion each, once an API" "$(python3 -I -c '
+import json, sys
+for p in sys.argv[1:]:
+  R = [json.loads(l) for l in open(p)]
+  print(sorted(("v2" if "servicePath" in r else "ld") + " " + r["entityId"][-2:] + " " + str(r.get("attr")) for r in R if r["op"] == "deleted" and r["entityId"][-2:] in ("R4", "R5")))' \
+  "$work/live/records.jsonl" "$work/fill/records.jsonl")" "$(printf "['ld R4 None', 'ld R5 visitor', 'v2 R4 None', 'v2 R5 visitor']\n['ld R4 None', 'ld R5 visitor', 'v2 R4 None', 'v2 R5 visitor']")"
+check "2 expiresAt: the entity's on its NGSI-LD records, the instance's on its own; neither an attribute nor a sub-attribute" "$(python3 -I -c '
+import json, sys
+exp = sys.argv[1][:-1] + "000Z"
+for p in sys.argv[2:]:
+  R = [json.loads(l) for l in open(p) if "servicePath" not in l]
+  print([r.get("entityExpiresAt") == exp for r in R if r.get("entityId", "").endswith("R4") and r["op"] == "updated"],
+        [r.get("expiresAt") == exp for r in R if r.get("attr") == "visitor" and r["op"] == "updated"],
+        sum(1 for r in R if r.get("attr") == "expiresAt" or "expiresAt" in (r.get("subAttrs") or {})))' "$expires" \
+  "$work/live/records.jsonl" "$work/fill/records.jsonl")" "$(printf "[True] [True] 0\n[True] [True] 0")"
 check "2 no record live has not" "$(python3 -I -c "$compare
 extra = [r for r in fill if r['op'] not in ('gap', 'gapFilled') and same(r) not in liveSet]
 for r in extra: print('extra:', json.dumps(same(r)))

@@ -64,7 +64,7 @@ The columns are the [record](records.md)'s members, with the value in typed colu
 | `geometry` | VARCHAR | a GeoProperty's value, GeoJSON text |
 | `unitCode` | VARCHAR | |
 | `subAttrs` | VARCHAR | JSON text |
-| `observedAt`, `createdAt`, `modifiedAt`, `deletedAt`, `receivedAt`, `gapFrom` | TIMESTAMP WITH TIME ZONE | microseconds, UTC (Parquet `isAdjustedToUTC`) |
+| `observedAt`, `createdAt`, `modifiedAt`, `deletedAt`, `expiresAt`, `entityExpiresAt`, `receivedAt`, `gapFrom` | TIMESTAMP WITH TIME ZONE | microseconds, UTC (Parquet `isAdjustedToUTC`) |
 
 `date` is not a column in the files: it is the directory's, and readers that know Hive partitioning add it.
 

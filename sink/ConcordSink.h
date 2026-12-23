@@ -34,7 +34,7 @@
 
 
 
-#define CONCORD_SINK_ABI_VERSION  5       // 2: servicePath; 3: the names (concord); 4: ConcordOpGapFilled; 5: scope
+#define CONCORD_SINK_ABI_VERSION  6       // 2: servicePath; 3: the names (concord); 4: ConcordOpGapFilled; 5: scope; 6: expiresAt, entityExpiresAt
 
 
 
@@ -109,6 +109,8 @@ typedef struct ConcordRecord
   int64_t          createdAt;
   int64_t          modifiedAt;
   int64_t          deletedAt;
+  int64_t          expiresAt;      // NGSI-LD: the attribute instance's expiresAt
+  int64_t          entityExpiresAt;  // NGSI-LD: the entity's expiresAt when the change was notified
   int64_t          receivedAt;     // when concord took the notification in
   int64_t          gapFrom;        // ConcordOpGap, ConcordOpGapFilled: the hole is [gapFrom, receivedAt)
 } ConcordRecord;

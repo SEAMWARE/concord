@@ -169,7 +169,8 @@ static void* parquetInit(const char* name, const ConcordSinkHost* hostP)
                "attr VARCHAR, attrType VARCHAR, datasetId VARCHAR,"
                "valueNumber DOUBLE, valueInteger BIGINT, valueBool BOOLEAN, valueText VARCHAR, valueJson VARCHAR, object VARCHAR,"
                "geometry VARCHAR, unitCode VARCHAR, subAttrs VARCHAR,"
-               "observedAt TIMESTAMP, createdAt TIMESTAMP, modifiedAt TIMESTAMP, deletedAt TIMESTAMP, receivedAt TIMESTAMP, gapFrom TIMESTAMP)",
+               "observedAt TIMESTAMP, createdAt TIMESTAMP, modifiedAt TIMESTAMP, deletedAt TIMESTAMP, expiresAt TIMESTAMP, entityExpiresAt TIMESTAMP,"
+               "receivedAt TIMESTAMP, gapFrom TIMESTAMP)",
            __FUNCTION__, __LINE__) == false))
   {
     duckdb_disconnect(&sP->conn);
@@ -305,6 +306,8 @@ static int parquetWrite(void* sinkP, const ConcordRecord* recordV, int records)
     appendTime(appender, rP->createdAt);
     appendTime(appender, rP->modifiedAt);
     appendTime(appender, rP->deletedAt);
+    appendTime(appender, rP->expiresAt);
+    appendTime(appender, rP->entityExpiresAt);
     appendTime(appender, rP->receivedAt);
     appendTime(appender, rP->gapFrom);
 
@@ -350,7 +353,8 @@ static int parquetWrite(void* sinkP, const ConcordRecord* recordV, int records)
              "COPY (SELECT key, op, source, tenant, servicePath, scope, entityId, entityType, attr, attrType, datasetId,"
              " valueNumber, valueInteger, valueBool, valueText, valueJson, object, geometry, unitCode, subAttrs,"
              " observedAt::TIMESTAMPTZ AS observedAt, createdAt::TIMESTAMPTZ AS createdAt, modifiedAt::TIMESTAMPTZ AS modifiedAt,"
-             " deletedAt::TIMESTAMPTZ AS deletedAt, receivedAt::TIMESTAMPTZ AS receivedAt, gapFrom::TIMESTAMPTZ AS gapFrom"
+             " deletedAt::TIMESTAMPTZ AS deletedAt, expiresAt::TIMESTAMPTZ AS expiresAt, entityExpiresAt::TIMESTAMPTZ AS entityExpiresAt,"
+             " receivedAt::TIMESTAMPTZ AS receivedAt, gapFrom::TIMESTAMPTZ AS gapFrom"
              " FROM batch WHERE day = '%s' ORDER BY rowid) TO '%s' (FORMAT parquet, COMPRESSION zstd)",
              dayV[dIx], tmpPath);
 
