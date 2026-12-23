@@ -21,7 +21,7 @@ concurrency:
 
 env:
   DUCKDB_VERSION: "2.0.1"
-  CORAINE_IMAGE: quay.io/seamware/coraine:0.11.1-post-2026-12-22-58341824      # 0.11.1 and the ngsiv2 API plugin; a release tag once one has it
+  CORAINE_IMAGE: quay.io/seamware/coraine:0.11.1-post-2026-12-23-d2ac26c4      # 0.11.1, the ngsiv2 API plugin, corDB#71 (an entity deletion's history time = the notified one); a release tag once one has it
   COR_LIBS_LIST: corBase corLog corAlloc corArgs corTree corJson corHttp corRest
 
 jobs:
