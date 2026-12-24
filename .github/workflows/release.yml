@@ -1,0 +1,145 @@
+#
+# Release - pushing an annotated tag v<version> publishes that release:
+#
+#   git tag -a v0.1.0 -m "concord 0.1.0" && git push origin v0.1.0
+#
+# Before the tag, on main (a pull request of its own):
+#   - src/version.h's CONCORD_VERSION is the version;
+#   - tools/changelog.sh --release <version> has written CHANGELOG.md's '## <version>' section and removed the
+#     entries in changelog.d/;
+#   - README.md's version line reads '- **Version:** <version>, ...' without 'not released yet'.
+# The first step checks all three and stops before anything is published.
+#
+# What it publishes:
+#   - the image quay.io/seamware/concord:<version> (and :latest), built from the tag's commit and each cor-lib's
+#     main at that moment; the libraries' commits are in the release notes and in the image (MANIFEST.txt);
+#   - the GitHub release, its notes CHANGELOG.md's section of the version.
+#
+# Needs the repository secrets QUAY_USERNAME and QUAY_PASSWORD (a quay.io robot account that can write
+# seamware/concord). QUAY_NAMESPACE (a repository variable) replaces 'seamware'.
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write          # gh release create
+
+env:
+  COR_LIBS_LIST: corBase corLog corAlloc corArgs corTree corJson corHttp corRest
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: concord
+
+      #
+      # The version comes from the tag and must be the source's: an image whose name and whose --version disagree
+      # is found out only by someone holding both
+      #
+      - name: Version, from the tag, checked against the source, the changelog and the README
+        id: v
+        working-directory: concord
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          src=$(sed -n 's/^#define CONCORD_VERSION[[:space:]]*"\(.*\)"/\1/p' src/version.h)
+          echo "tag=$version  source=$src"
+          [ "$version" = "$src" ] || { echo "::error::tag $GITHUB_REF_NAME says $version, src/version.h says $src"; exit 1; }
+
+          awk -v v="$version" '$1 == "##" && $2 == v && !/not released/ { inSection = 1; next } inSection && $1 == "##" { exit } inSection { print }' \
+              CHANGELOG.md > /tmp/section.md
+          grep -q '[^[:space:]]' /tmp/section.md || { echo "::error::CHANGELOG.md has no '## $version' section - tools/changelog.sh --release $version"; exit 1; }
+          left=$(ls changelog.d/*.md 2> /dev/null | grep -v '^changelog.d/README.md$' || true)
+          [ -z "$left" ] || { echo "::error::changelog.d/ still has entries - tools/changelog.sh --release $version: $left"; exit 1; }
+
+          line=$(grep -F -- '- **Version:** ' README.md || true)
+          case "$line" in
+            "- **Version:** $version,"*"not released"*|"") echo "::error::README.md's version line: '$line'"; exit 1 ;;
+            "- **Version:** $version,"*) ;;
+            *) echo "::error::README.md's version line does not name $version: '$line'"; exit 1 ;;
+          esac
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "shortSha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: The cor-libs (main), staged as docker/vendor-libs.sh stages them
+        run: |
+          for lib in $COR_LIBS_LIST; do git clone --depth 1 "https://github.com/SEAMWARE-cor/$lib.git"; done
+          BASE=$PWD concord/docker/vendor-libs.sh
+
+      - name: docker build, and the image's --version is the release's
+        working-directory: concord
+        env:
+          IMAGE: quay.io/${{ vars.QUAY_NAMESPACE || 'seamware' }}/concord
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          docker build -f docker/Dockerfile --build-arg GIT_COMMIT=${{ steps.v.outputs.shortSha }} -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+          docker run --rm "$IMAGE:$VERSION" --version | tee /tmp/version.txt
+          head -1 /tmp/version.txt | grep -qx "concord $VERSION" || { echo "::error::the image says '$(head -1 /tmp/version.txt)'"; exit 1; }
+
+      - name: The release notes
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          IMAGE: quay.io/${{ vars.QUAY_NAMESPACE || 'seamware' }}/concord
+        run: |
+          {
+            echo '```sh'
+            echo "docker pull $IMAGE:$VERSION"
+            echo '```'
+            echo
+            echo "[Documentation](https://github.com/${{ github.repository }}/blob/$GITHUB_REF_NAME/doc/index.md) ·"
+            echo "[Changelog](https://github.com/${{ github.repository }}/blob/$GITHUB_REF_NAME/CHANGELOG.md)"
+            echo
+            echo "## What is in $VERSION"
+            # CHANGELOG.md's links are relative to the repository's root; on the release page they would be relative
+            # to /releases/tag/: they become the tag's files
+            perl -pe 's{\]\((?!https?:|#|mailto:)([^)]+)\)}{](https://github.com/${{ github.repository }}/blob/$ENV{GITHUB_REF_NAME}/$1)}g' /tmp/section.md
+            echo
+            echo "## Built with"
+            echo
+            echo "The cor-libs, as their commits:"
+            echo
+            echo '```'
+            grep -v '^#' concord/docker/vendor/MANIFEST.txt | awk '{ print $1, $2 }'
+            echo '```'
+          } > /tmp/notes.md
+          cat /tmp/notes.md
+
+      - name: Log in to quay.io
+        uses: docker/login-action@v3
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+
+      - name: docker push
+        env:
+          IMAGE: quay.io/${{ vars.QUAY_NAMESPACE || 'seamware' }}/concord
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+
+      #
+      # Last: the release page says the image is there, so it is published once the image is
+      #
+      - name: The GitHub release
+        working-directory: concord
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: gh release create "$GITHUB_REF_NAME" --title "concord $VERSION" --notes-file /tmp/notes.md --verify-tag
