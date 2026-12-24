@@ -81,7 +81,8 @@ Two rules matter more than the rest:
 - **A behaviour change carries its test.** A fix without a test that fails before it
   and passes after it is not finished. Say in the pull request how you saw it fail.
 - **The suite must be green before a pull request.** `make test` runs it against a
-  throwaway coraine broker.
+  throwaway coraine broker ([corTest](https://github.com/SEAMWARE-cor/corTest) on the PATH);
+  `make valgrind` runs it with concord under valgrind, where a leak or a memory error fails.
 
 A new sink is a plugin under `plugins/<name>/` - [`doc/writing-a-sink.md`](./doc/writing-a-sink.md).
 

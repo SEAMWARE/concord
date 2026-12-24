@@ -4,8 +4,21 @@ concord's tests run the real thing: a broker, concord, the sinks, and checks on 
 throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, from a copy of the binary named
 `coraine-e2e` (so that a `killall coraine` on the machine does not take it), on port 1036, and concord on 8668.
 
-    make test                         # all of them (test/run.sh)
-    test/e2e-guarantees.sh <dir>      # one, its files in <dir>
+    make test                         # all of them: corTest, on the PATH (SEAMWARE-cor/corTest)
+    make valgrind                     # all of them, concord under valgrind: corTest --vt
+    corTest test/funcTests/cases/e2e_keys.test   # one
+    test/e2e-guarantees.sh <dir>      # one script, its files in <dir>
+
+[corTest](https://github.com/SEAMWARE-cor/corTest) runs each script of the table as one test,
+`test/funcTests/cases/e2e_<script>.test`: its output is the script's failed checks, if any, and its exit code; the
+script's whole output is in `/tmp/concordTest/<script>.log`, its files in `/tmp/concordTest/<script>/`.
+
+**Under valgrind** (`corTest --vt`), every concord a test starts runs in valgrind (`test/concordRun`), and is stopped
+with SIGTERM: a definite or indirect leak, or a memory error (an invalid read or write, an uninitialised value, a
+bad free) fails the test - its report is `/tmp/corValgrind.<test>.<pid>.vg`. `test/valgrind.supp` holds what is not
+concord's, each entry with the reason. A test goes on once its concord is ready (`test/concordWait`): `/health`
+answers and the log says how the subscriptions went, made or the broker not answering - under valgrind a start
+takes seconds (loading DuckDB, 8 s on a CI runner), and a change made before the subscription is not notified.
 
 | test | what it forces and checks |
 |---|---|
@@ -22,9 +35,11 @@ throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, fr
 | `e2e-ivm.sh` | the kafka sink into RisingWave, through [`doc/ivm/risingwave.sql`](ivm/risingwave.sql) as it is: entities created, updated, an attribute deleted, an entity deleted, an attribute instance with a datasetId - `concord_now` equal to the broker's entities; a deletion ordered by its `deletedAt`; a gap filled whose records arrive after the newer change that closed it - on the topic the attribute's last record is older, `concord_now` still the broker's; the gap filled in `concord_gaps`; each change once in `concord_changes` and the hourly counts; a record put on the topic again - once in `concord_changes`; the numbers' count and average as the broker's |
 | `e2e-jsonl.sh` | a create, an update, deletions - the records printed, to look at |
 
-The parquet test runs where the parquet sink is built; the NGSIv2 test against Orion where Docker runs, and against
-coraine where it has its `ngsiv2` API plugin (CI runs coraine's image `0.11.1-post-2026-12-24-e04c0a5a`, which has it;
-the release image 0.11.1 has not); the kafka test needs a Kafka on `localhost:9092`:
+corTest leaves a test out of the run where what it needs is not here, and its first line says what it found
+(`test/funcTests/corTestParams.sh`): the parquet test needs the parquet sink built; the NGSIv2 test against Orion,
+Docker. The NGSIv2 test against coraine needs coraine's `ngsiv2` API plugin, and fails without it (CI runs coraine's
+image `0.11.1-post-2026-12-24-e04c0a5a`, which has it; the release image 0.11.1 has not). The kafka test needs a Kafka
+on `localhost:9092`:
 
     docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
 
@@ -48,5 +63,5 @@ says how it was seen to fail ([CONTRIBUTING](https://github.com/SEAMWARE/concord
 
 ## CI
 
-Every pull request builds concord (release and C17) and the image, and runs the tests against coraine's release image;
-`main` is protected by it.
+Every pull request builds concord (release and C17) and the image, and runs the tests against coraine's image, plain
+and with concord under valgrind; `main` is protected by it.

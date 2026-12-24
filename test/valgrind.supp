@@ -1,0 +1,4 @@
+#
+# valgrind.supp - what valgrind reports in concord's runs that is not concord's: test/concordRun gives it to valgrind.
+# Each entry says whose it is and why it is not a leak or an error of concord's.
+#

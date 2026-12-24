@@ -84,11 +84,11 @@ untilThrough()
 concordStart()
 {
   local n=$1; shift
-  "$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl "${notifyUrl:-http://localhost:$concordPort}" \
+  "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl "${notifyUrl:-http://localhost:$concordPort}" \
                  --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$records" \
                  --jsonlFailWhile "$failFile" --logDir "$work/log$n" --checkInterval 2 "$@" > "$work/concord$n.out" 2>&1 &
   concordPid=$!
-  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
+  "$here/test/concordWait" $concordPort "$work/log$n" || echo "FAILED  concord on port $concordPort not ready"
   sleep 0.5
 }
 

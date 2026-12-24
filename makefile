@@ -10,7 +10,8 @@
 #   make BUILD=debug     -g -O0 and the traces (COR_T)
 #   make install         $(PREFIX)/bin/concord and $(PREFIX)/lib/concord/sinks/*.so (PREFIX=/usr/local, DESTDIR for packaging)
 #   make c17             the C17 check (the arm64 nightly builds with gcc 13 and -std=c17)
-#   make test            the e2e tests (test/run.sh): coraine on the PATH
+#   make test            the e2e tests (corTest, test/funcTests/cases): coraine and corTest on the PATH
+#   make valgrind        the same with concord under valgrind (corTest --vt): a leak or a memory error fails its test
 #   make docs            the documentation site into html/ (mkdocs, as Read the Docs builds it: warnings fail)
 #   make clean
 #
@@ -122,7 +123,10 @@ c17:
 	$(MAKE) BUILD=c17 EXTRA_CFLAGS="-std=c17 -D_GNU_SOURCE $(EXTRA_CFLAGS)" all
 
 test: all
-	test/run.sh
+	corTest
+
+valgrind: all
+	corTest --vt
 
 docs:
 	mkdocs build --strict
@@ -130,6 +134,6 @@ docs:
 clean:
 	rm -rf obj sinks concord
 
-.PHONY: test docs all install c17 clean
+.PHONY: test valgrind docs all install c17 clean
 
 -include $(wildcard obj/*/*.d)

@@ -10,7 +10,7 @@
      For a bug fix, the useful evidence is that the new test FAILS without the fix: revert the fix, run the test,
      watch it fail. Say so here. -->
 
-- [ ] `make test` passes
+- [ ] `make test` passes, and `make valgrind` (concord under valgrind) for a change in `src/` or a sink
 - [ ] a test covers this change, and it fails without it
 - [ ] a `changelog.d/` entry, if a user would notice the change
 - [ ] documentation updated, if behaviour changed

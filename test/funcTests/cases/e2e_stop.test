@@ -1,0 +1,22 @@
+#
+# FILE            e2e_stop.test - test/e2e-stop.sh, as one test: its FAILED lines, if any, and its exit code
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+--NAME--
+a stop in the middle of notifications
+
+--TAGS--
+e2e stop
+
+--INIT--
+# test/e2e-stop.sh starts its own broker and concord
+
+--RUN--
+e2eRun stop
+
+--EXPECT--
+e2e-stop: exit code 0
+--TEARDOWN--
+# test/e2e-stop.sh stops what it started
