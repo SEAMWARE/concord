@@ -38,3 +38,4 @@ nav:
   - FIWARE GE checklist: fiware-ge-checklist.md
   - History:
       - Design: history/design.md
+      - Before 0.1.0, the development log: history/before-0.1.0.md

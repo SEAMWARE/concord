@@ -25,7 +25,7 @@ history is stored; Spark, Flink, Snowflake, DuckDB or a data lake read it from t
 
 Facts:
 
-- **Version:** 0.1.0, not released yet - see the [changelog](CHANGELOG.md)
+- **Version:** 0.1.0, released 2026-12-24 - see the [changelog](CHANGELOG.md)
 - **Language / build:** C, `make`, on the [cor-libs](https://github.com/SEAMWARE-cor)
 - **License:** [Apache License 2.0](LICENSE) - Copyright 2026 Seamware
 
