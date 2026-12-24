@@ -43,15 +43,26 @@ pq="read_parquet('$pdir/*/*.parquet', hive_partitioning = true)"
 jsonlKeys()   { command grep -o '"key":"[0-9a-f]*"' "$records" | cut -d'"' -f4 | sort; }
 parquetKeys() { q "SELECT key FROM $pq ORDER BY key" | sort; }
 
+#
+# written <n> - until jsonl has <n> records and parquet the same keys, up to 120 s: a sink's write takes its time
+# (DuckDB's first one, under valgrind, seconds) - the checks after it say what is missing
+#
+written() {
+  for i in $(seq 1 1200); do
+    [ "$(wc -l < "$records" 2>/dev/null | tr -d ' ')" = "$1" ] && [ "$(parquetKeys | tr '\n' ' ')" = "$(jsonlKeys | tr '\n' ' ')" ] && return
+    sleep 0.1
+  done
+}
+
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
 brokerPid=$!
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 
-"$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
+"$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                --journalDir "$work/journal" --sinks jsonl,parquet --pluginDir "$here/sinks" --jsonlFile "$records" \
                --parquetDir "$pdir" --parquetFailWhile "$failFile" --logDir "$work/log" > "$work/concord.out" 2>&1 &
 concordPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
+"$here/test/concordWait" $concordPort "$work/log" || echo "FAILED  concord on port $concordPort not ready"
 sleep 0.5
 
 E=urn:ngsi-ld:Machine:M1
@@ -59,7 +70,7 @@ temp() { req PATCH /entities/$E/attrs "{\"temperature\":{\"type\":\"Property\",\
 
 req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"scope\":[\"/a\",\"/b\"],\"expiresAt\":\"2099-01-01T00:00:00Z\",\"temperature\":{\"type\":\"Property\",\"value\":20,\"unitCode\":\"CEL\"},\"speed\":{\"type\":\"Property\",\"value\":1.5,\"expiresAt\":\"2098-01-01T00:00:00Z\"},\"on\":{\"type\":\"Property\",\"value\":true},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"},\"feeds\":{\"type\":\"Relationship\",\"object\":[\"urn:ngsi-ld:Machine:M2\",\"urn:ngsi-ld:Machine:M3\"]}}" > /dev/null
 temp 21
-sleep 3
+written 8
 
 check "1 seven + one records in jsonl" "$(wc -l < "$records" | tr -d ' ')" 8
 check "1 the same keys in parquet"     "$(parquetKeys | tr '\n' ' ')" "$(jsonlKeys | tr '\n' ' ')"
@@ -79,7 +90,7 @@ touch "$failFile"
 temp 22; sleep 0.3; temp 23; sleep 0.3; temp 24
 sleep 4                                       # the failed batch retried at 1 s, 2 s
 \rm -f "$failFile"
-sleep 6
+written 11
 check "2 jsonl went on: eleven records" "$(wc -l < "$records" | tr -d ' ')" 11
 check "2 parquet back: the same keys"  "$(parquetKeys | tr '\n' ' ')" "$(jsonlKeys | tr '\n' ' ')"
 check "2 none twice"                   "$(q "SELECT count(*) - count(DISTINCT key) FROM $pq")" 0

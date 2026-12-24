@@ -1,6 +1,6 @@
 #
 # CI - every pull request and every push to main: the build (release, C17), the docs, the checks of the generated
-# and the hand-kept files, the image, and the e2e tests against coraine's release image
+# and the hand-kept files, the image, and the e2e tests against coraine's image (corTest), plain and with concord under valgrind
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -29,7 +29,7 @@ jobs:
   build-and-test:
     name: build and e2e tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +38,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev postgresql-client
+          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev postgresql-client valgrind
 
       - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
         run: |
@@ -91,17 +91,34 @@ jobs:
             sleep 1
           done
 
-      - name: e2e tests (coraine from its release image)
+      - name: corTest (main), and the corJson tool its helpers sort JSON with (corJson/bin, beside it)
+        run: |
+          make -C corJson install
+          git clone --depth 1 https://github.com/SEAMWARE-cor/corTest.git
+          echo "corTest $(git -C corTest rev-parse --short HEAD)"
+          echo "$PWD/corTest" >> "$GITHUB_PATH"
+
+      - name: e2e tests (coraine from its image)
         run: |
           docker pull -q "$CORAINE_IMAGE"
-          PATH="$PWD/concord/.github/scripts:$PATH" concord/test/run.sh "$RUNNER_TEMP/e2e"
+          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest
+
+      #
+      # The same tests, concord under valgrind: a definite or indirect leak, or a memory error, fails the test
+      #
+      - name: e2e tests, concord under valgrind (corTest --vt)
+        run: |
+          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest --vt
 
       - name: The tests' files, on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: e2e
-          path: ${{ runner.temp }}/e2e
+          path: |
+            /tmp/concordTest
+            /tmp/corValgrind.*
+            concord/test/funcTests/cases
           retention-days: 7
 
   image:

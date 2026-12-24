@@ -34,12 +34,12 @@ brokerPid=$!
 
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 
-"$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
+"$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/records.jsonl" \
                --logDir "$work" --checkInterval 2 > "$work/concord.out" 2>&1 &
 concordPid=$!
 
-for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
+"$here/test/concordWait" $concordPort "$work" || echo "FAILED  concord on port $concordPort not ready"
 sleep 0.5
 
 post()   { curl -s -o /dev/null -w "$1 %{http_code}\n" -X "$2" "$url$3" -H 'Content-Type: application/json' ${4:+-d "$4"}; }

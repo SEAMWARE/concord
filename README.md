@@ -96,9 +96,11 @@ interface is the notification endpoint, `POST /notify/<source>`, and `GET /healt
 ## Testing
 
     make test
+    make valgrind
 
 runs the end-to-end tests against a throwaway coraine broker: each promise forced - a sink down, a restart, a torn
-journal, a full journal, the broker gone - and checked in the sinks ([Testing](doc/testing.md)).
+journal, a full journal, the broker gone - and checked in the sinks ([Testing](doc/testing.md)). `make valgrind` runs
+the same with concord under valgrind: a leak or a memory error fails the test.
 
 ## Contributing
 

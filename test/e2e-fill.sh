@@ -99,11 +99,11 @@ n=0
 concordStart()
 {
   n=$((n + 1)); mkdir -p "$work/log$n"
-  "$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
+  "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                  --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$records" \
                  --logDir "$work/log$n" --checkInterval 2 "$@" > "$work/concord$n.out" 2>&1 &
   concordPid=$!
-  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
+  "$here/test/concordWait" $concordPort "$work/log$n" || echo "FAILED  concord on port $concordPort not ready"
   sleep 0.5
 }
 

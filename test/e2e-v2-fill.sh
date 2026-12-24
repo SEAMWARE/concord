@@ -62,11 +62,11 @@ waitFor() { local end=$((SECONDS + $4)); while [ $SECONDS -lt $end ]; do [ "$(op
 concordStart()   # concordStart live|fill <port>
 {
   mkdir -p "$work/$1"
-  "$here/concord" --brokerUrl http://localhost:$brokerPort --selectionFile "$work/selections.json" --tenants acme --source $1 --port $2 --notifyUrl http://localhost:$2 \
+  "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --selectionFile "$work/selections.json" --tenants acme --source $1 --port $2 --notifyUrl http://localhost:$2 \
                  --journalDir "$work/$1/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/$1/records.jsonl" \
                  --checkInterval 1 --logDir "$work/$1" >> "$work/$1/concord.out" 2>&1 &
   eval ${1}Pid=$!
-  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$2/health && break; sleep 0.1; done
+  "$here/test/concordWait" $2 "$work/$1" || echo "FAILED  concord on port $2 not ready"
   sleep 1
 }
 concordStop() { local pid=$(eval echo \$${1}Pid); kill $pid 2>/dev/null; wait $pid 2>/dev/null; eval ${1}Pid=; }

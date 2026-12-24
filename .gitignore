@@ -10,3 +10,6 @@ bin/
 .flags
 docker/vendor/
 html/
+# corTest's files of a failed test, beside its .test
+/test/funcTests/cases/*
+!/test/funcTests/cases/*.test
