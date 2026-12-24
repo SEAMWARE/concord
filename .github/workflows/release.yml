@@ -60,7 +60,7 @@ jobs:
           echo "tag=$version  source=$src"
           [ "$version" = "$src" ] || { echo "::error::tag $GITHUB_REF_NAME says $version, src/version.h says $src"; exit 1; }
 
-          awk -v v="$version" '$1 == "##" && $2 == v && !/not released/ { inSection = 1; next } inSection && $1 == "##" { exit } inSection { print }' \
+          awk -v v="$version" '$1 == "##" && $2 == v && !/not released/ { inSection = 1; next } inSection && $1 == "##" { exit } inSection && $0 != "---" { print }' \
               CHANGELOG.md > /tmp/section.md
           grep -q '[^[:space:]]' /tmp/section.md || { echo "::error::CHANGELOG.md has no '## $version' section - tools/changelog.sh --release $version"; exit 1; }
           left=$(ls changelog.d/*.md 2> /dev/null | grep -v '^changelog.d/README.md$' || true)
