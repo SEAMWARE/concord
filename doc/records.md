@@ -34,7 +34,8 @@ value is left out. The [parquet](sinks.md#parquet) sink has the same, as columns
 | `geometry` | a GeoProperty's value - NGSIv2: a `geo:json` attribute's - GeoJSON (also in `value`) |
 | `unitCode` | |
 | `subAttrs` | the attribute's other sub-attributes (properties of properties, relationships of properties) as one JSON object, normalized; NGSIv2: its metadata, without the builtin ones. A name given twice in one object keeps its first occurrence |
-| `observedAt`, `createdAt`, `modifiedAt`, `deletedAt` | the instance's times, ISO 8601 UTC with microseconds |
+| `observedAt`, `createdAt`, `modifiedAt`, `deletedAt`, `expiresAt` | the instance's times, ISO 8601 UTC with microseconds |
+| `entityExpiresAt` | NGSI-LD: the entity's `expiresAt` when the change was notified; absent when it has none, and for an entity deletion |
 | `gapFrom` | a gap's start: the hole is from `gapFrom` to `receivedAt` (`gapFilled`: the gap's) |
 | `receivedAt` | when concord took the notification in (a filled change: when concord took it from the broker's history; `gapFilled`: the gap's end) |
 
@@ -51,6 +52,8 @@ Example, an update of a temperature:
 - **An attribute instance deleted**: `op` `deleted`, with `attr`, `datasetId` and `deletedAt`. The broker notifies
   it with the value `urn:ngsi-ld:null` (TS 104-175, clause 10); concord writes no value.
 - **An entity deleted**: `op` `deleted`, no `attr`, `deletedAt`.
+- **Expired** (`expiresAt`, of an entity or an attribute instance): the broker that removes what expired reports it
+  as a deletion (coraine, when a request reaches it) - the deletion's record, timed by the removal.
 
 ## NGSIv2
 

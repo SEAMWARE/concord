@@ -8,7 +8,7 @@
 # Both sinks on the same journal; the Parquet files read back with the duckdb CLI.
 #
 #   1  a create and an update: the same records in both sinks (by key); each value in its typed column; a
-#      Relationship's several targets under "object" (jsonl), in valueJson (parquet); the entity's Scope in its column
+#      Relationship's several targets under "object" (jsonl), in valueJson (parquet); the entity's Scope and expiresAt, an instance's expiresAt, in their columns
 #   2  the parquet sink down (--parquetFailWhile) for three updates while jsonl goes on; back: the rows of both
 #      sinks the same, none twice (a retried batch rewrites its file, named after its first record)
 #   3  the times: TIMESTAMP WITH TIME ZONE, the instant of the jsonl record's ISO string
@@ -57,7 +57,7 @@ sleep 0.5
 E=urn:ngsi-ld:Machine:M1
 temp() { req PATCH /entities/$E/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
 
-req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"scope\":[\"/a\",\"/b\"],\"temperature\":{\"type\":\"Property\",\"value\":20,\"unitCode\":\"CEL\"},\"speed\":{\"type\":\"Property\",\"value\":1.5},\"on\":{\"type\":\"Property\",\"value\":true},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"},\"feeds\":{\"type\":\"Relationship\",\"object\":[\"urn:ngsi-ld:Machine:M2\",\"urn:ngsi-ld:Machine:M3\"]}}" > /dev/null
+req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"scope\":[\"/a\",\"/b\"],\"expiresAt\":\"2099-01-01T00:00:00Z\",\"temperature\":{\"type\":\"Property\",\"value\":20,\"unitCode\":\"CEL\"},\"speed\":{\"type\":\"Property\",\"value\":1.5,\"expiresAt\":\"2098-01-01T00:00:00Z\"},\"on\":{\"type\":\"Property\",\"value\":true},\"status\":{\"type\":\"Property\",\"value\":\"running\"},\"location\":{\"type\":\"GeoProperty\",\"value\":{\"type\":\"Point\",\"coordinates\":[2.1,41.4]}},\"line\":{\"type\":\"Relationship\",\"object\":\"urn:ngsi-ld:Line:L1\"},\"feeds\":{\"type\":\"Relationship\",\"object\":[\"urn:ngsi-ld:Machine:M2\",\"urn:ngsi-ld:Machine:M3\"]}}" > /dev/null
 temp 21
 sleep 3
 
@@ -71,6 +71,7 @@ check "1 object"    "$(q "SELECT object, attrType FROM $pq WHERE attr = 'line'")
 check "1 several targets: jsonl object" "$(command grep '"attr":"feeds"' "$records" | python3 -c 'import sys, json; print(json.load(sys.stdin).get("object"))')" "['urn:ngsi-ld:Machine:M2', 'urn:ngsi-ld:Machine:M3']"
 check "1 several targets: parquet"     "$(q "SELECT object IS NULL AND valueJson = '[\"urn:ngsi-ld:Machine:M2\",\"urn:ngsi-ld:Machine:M3\"]' FROM $pq WHERE attr = 'feeds'")" true
 check "1 geometry"  "$(q "SELECT json_extract(geometry, '\$.coordinates[0]')::DOUBLE FROM $pq WHERE attr = 'location'")" 2.1
+check "1 expiresAt, the entity's and the instance's" "$(q "SELECT strftime(entityExpiresAt, '%Y'), strftime(expiresAt, '%Y') FROM $pq WHERE attr = 'speed'")" "2099,2098"
 check "1 the Scope"   "$(q "SELECT DISTINCT scope FROM $pq")" '"/a,/b"'      # CSV: quoted for its comma
 check "1 the day partition" "$(q "SELECT DISTINCT date FROM $pq")" "$(date -u +%Y-%m-%d)"
 

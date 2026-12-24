@@ -73,7 +73,8 @@ with the gap's `gapFrom` and `receivedAt` and the number of attribute instances 
   ([Order](#order)).
 - **What a notification has and the history has not** comes from one more query a page of entities: the last
   instance of each attribute before the gap (`timerel=before`, `lastN=1`). The entity's Scope at each change's time
-  (NGSI-LD's `scope`, NGSIv2's service path); an attribute deleted, with the `createdAt` and `modifiedAt` of its value
+  (NGSI-LD's `scope`, NGSIv2's service path) and its `expiresAt` (coraine's `expiresAtHistory`: the temporal entity's
+  own `expiresAt` is only the current one); an attribute deleted, with the `createdAt` and `modifiedAt` of its value
   before (the history keeps the deletion as `urn:ngsi-ld:null` and `deletedAt`, TS 104-175 5.3.2.5); an entity
   deleted, with its `createdAt` and, as `modifiedAt`, its last change before the deletion.
 - **Entity deletions** are filled where the broker's temporal answer gives the entity's `deletedAt` (coraine does).

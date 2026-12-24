@@ -275,6 +275,8 @@ void concordRecordJson(ConcordJsonBuf* bP, const ConcordRecord* recP)
   memberTime(bP,   "createdAt",  recP->createdAt,  &first);
   memberTime(bP,   "modifiedAt", recP->modifiedAt, &first);
   memberTime(bP,   "deletedAt",  recP->deletedAt,  &first);
+  memberTime(bP,   "expiresAt",  recP->expiresAt,  &first);
+  memberTime(bP,   "entityExpiresAt", recP->entityExpiresAt, &first);
   memberTime(bP,   "gapFrom",    recP->gapFrom,    &first);
   memberTime(bP,   "receivedAt", recP->receivedAt, &first);
 

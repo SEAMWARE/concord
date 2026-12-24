@@ -374,7 +374,8 @@ static int pageNewer(const char* tenant, CorNode* entitiesP, ChangeCache* seenP,
       const char* name = attrP->name;
 
       if ((strcmp(name, "id") == 0) || (strcmp(name, "type") == 0) || (strcmp(name, "@context") == 0) ||
-          (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0))
+          (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0) ||
+          (strcmp(name, "expiresAt") == 0))
         continue;
 
       CorNode* firstP = (attrP->type == CorArray) ? attrP->value.head : attrP;
@@ -429,7 +430,7 @@ static int pageNewer(const char* tenant, CorNode* entitiesP, ChangeCache* seenP,
 // records are made by the same code, with the same keys and the same content, as those of the notifications:
 //
 // NGSI-LD (kind 'T'): the instance as the history gives it (but its instanceId), with the entity's id and type, and its
-// Scope at the instance's time. A deletion has the createdAt and modifiedAt of the attribute instance's instance before
+// Scope and expiresAt at the instance's time. A deletion has the createdAt and modifiedAt of the attribute instance's instance before
 // it, as the notification has. An entity deleted: id, type, deletedAt, createdAt and modifiedAt - its last change
 // before the deletion - after its instances.
 //
@@ -449,7 +450,7 @@ static int pageNewer(const char* tenant, CorNode* entitiesP, ChangeCache* seenP,
 //
 // An instance with a datasetId is not NGSIv2's: left out.
 //
-// The Scope and the instance before the gap's time come from one more query a page of entities: the last instance of
+// The Scope, expiresAt and the instance before the gap's time come from one more query a page of entities: the last instance of
 // each attribute instance before the gap (timerel=before, lastN=1).
 //
 // The selection: its entities' id, idPattern and type as the query's; typePattern on the answer (the temporal API has
@@ -463,7 +464,7 @@ typedef struct PageFill
   bool        typeReOn;
   regex_t     typeRe;           // typePattern (NGSIv2)
   CorNode*    attrsP;           // condition.attrs (NGSIv2), NULL: every attribute
-  CorNode*    stateP;           // the page's entities: id -> { "scopes": [...], "last": { key: instance }, "emitted": { key: ns },
+  CorNode*    stateP;           // the page's entities: id -> { "scopes": [...], "expiries": [...], "last": { key: instance }, "emitted": { key: ns },
                                 // "newest": { "at": time } } - key: the attribute, and its datasetId after a space
   long long   emitted;
 } PageFill;
@@ -862,6 +863,7 @@ static CorNode* entityState(CorAlloc* allocP, PageFill* pfP, const char* id)
   {
     stP = corTreeObject(allocP, id);
     corTreeChildAdd(stP, corTreeArray(allocP, "scopes"));
+    corTreeChildAdd(stP, corTreeArray(allocP, "expiries"));
     corTreeChildAdd(stP, corTreeObject(allocP, "last"));
     corTreeChildAdd(stP, corTreeObject(allocP, "emitted"));
     corTreeChildAdd(stP, corTreeObject(allocP, "newest"));
@@ -943,7 +945,8 @@ static bool attrWanted(PageFill* pfP, const char* name)
 static bool builtin(const char* name)
 {
   return (strcmp(name, "id") == 0) || (strcmp(name, "type") == 0) || (strcmp(name, "@context") == 0) || (strcmp(name, "scope") == 0) ||
-         (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0);
+         (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0) || (strcmp(name, "expiresAt") == 0) ||
+         (strcmp(name, "expiresAtHistory") == 0);
 }
 
 
@@ -972,8 +975,9 @@ static int64_t entityDeletedAt(CorNode* entityP)
 
 // -----------------------------------------------------------------------------
 //
-// remember - the Scope instances, the last instance of each attribute instance (withLast: the "before" query) and the
-// newest change of a temporal entity, into its state
+// remember - the Scope and expiresAt instances (coraine's expiresAtHistory; the temporal entity's expiresAt is only its current
+// DateTime), the last instance of each attribute instance (withLast: the "before" query) and the newest change of a temporal entity,
+// into its state
 //
 static void remember(CorAlloc* allocP, PageFill* pfP, CorNode* entityP, bool withLast)
 {
@@ -982,20 +986,26 @@ static void remember(CorAlloc* allocP, PageFill* pfP, CorNode* entityP, bool wit
   if ((idP == NULL) || (idP->type != CorString))
     return;
 
-  CorNode* stP       = entityState(allocP, pfP, idP->value.s);
-  CorNode* scopesP   = corTreeLookup(stP, "scopes");
-  CorNode* lastP     = corTreeLookup(stP, "last");
-  CorNode* scopeP    = corTreeLookup(entityP, "scope");
-  int64_t  deletedAt = entityDeletedAt(entityP);
+  CorNode*    stP       = entityState(allocP, pfP, idP->value.s);
+  CorNode*    lastP     = corTreeLookup(stP, "last");
+  int64_t     deletedAt = entityDeletedAt(entityP);
+  const char* memberV[2] = { "scope", "expiresAtHistory" };
+  const char* listV[2]   = { "scopes", "expiries" };
 
-  if (scopeP != NULL)
+  for (int ix = 0; ix < 2; ix++)
   {
-    FOR_INSTANCE(instP, scopeP)
+    CorNode* memberP = corTreeLookup(entityP, memberV[ix]);
+    CorNode* listP   = corTreeLookup(stP, listV[ix]);
+
+    if ((memberP == NULL) || ((memberP->type != CorArray) && (memberP->type != CorObject)))
+      continue;
+
+    FOR_INSTANCE(instP, memberP)
     {
       if (instP->type != CorObject)
         continue;
 
-      corTreeChildAdd(scopesP, corTreeClone(allocP, instP));
+      corTreeChildAdd(listP, corTreeClone(allocP, instP));
       newestSet(allocP, stP, instP, deletedAt);
     }
   }
@@ -1035,16 +1045,18 @@ static void remember(CorAlloc* allocP, PageFill* pfP, CorNode* entityP, bool wit
 
 // -----------------------------------------------------------------------------
 //
-// scopeAt - the entity's Scope at a time: the value of its Scope instance of that time; NULL: none (or deleted)
+// memberAt - the value of an entity's own member at a time (list: "scopes", the Scope; "expiries", expiresAt): the
+// value of its instance of that time; NULL: none (or deleted)
 //
-static CorNode* scopeAt(CorNode* stP, int64_t at)
+static CorNode* memberAt(CorNode* stP, const char* list, int64_t at)
 {
   CorNode* scopeP = NULL;
   int64_t  newest = -1;
 
-  for (CorNode* instP = corTreeLookup(stP, "scopes")->value.head; instP != NULL; instP = instP->next)
+  for (CorNode* instP = corTreeLookup(stP, list)->value.head; instP != NULL; instP = instP->next)
   {
-    int64_t ts = instanceTime(instP);
+    CorNode* deletedP = corTreeLookup(instP, "deletedAt");                         // a removal: its own time, whatever its modifiedAt
+    int64_t  ts       = ((deletedP != NULL) && (deletedP->type == CorString)) ? isoTimeParse(deletedP->value.s) : instanceTime(instP);
 
     if ((ts > at) || (ts < newest))
       continue;
@@ -1054,7 +1066,7 @@ static CorNode* scopeAt(CorNode* stP, int64_t at)
     newest = ts;
     scopeP = NULL;
 
-    if ((valueP != NULL) && (corTreeLookup(instP, "deletedAt") == NULL) &&
+    if ((valueP != NULL) && (deletedP == NULL) &&
         ((valueP->type == CorArray) || ((valueP->type == CorString) && (strcmp(valueP->value.s, "urn:ngsi-ld:null") != 0))))
       scopeP = valueP;
   }
@@ -1070,7 +1082,7 @@ static CorNode* scopeAt(CorNode* stP, int64_t at)
 //
 static const char* v2ServicePath(CorNode* stP, int64_t at)
 {
-  CorNode* scopeP = scopeAt(stP, at);
+  CorNode* scopeP = memberAt(stP, "scopes", at);
 
   if ((scopeP != NULL) && (scopeP->type == CorArray))
     scopeP = scopeP->value.head;
@@ -1336,7 +1348,8 @@ static int pagePut(CorAlloc* allocP, const Fill* fP, CorNode* pageP, PageFill* p
         }
         else
         {
-          CorNode* scopeP = scopeAt(stP, ts);
+          CorNode* scopeP   = memberAt(stP, "scopes", ts);
+          CorNode* expiresP = memberAt(stP, "expiries", ts);
 
           corTreeChildAdd(outP, corTreeClone(allocP, typeP));
           if (scopeP != NULL)
@@ -1345,6 +1358,8 @@ static int pagePut(CorAlloc* allocP, const Fill* fP, CorNode* pageP, PageFill* p
             scopeP->name = (char*) "scope";
             corTreeChildAdd(outP, scopeP);
           }
+          if ((expiresP != NULL) && (expiresP->type == CorString))
+            corTreeChildAdd(outP, corTreeString(allocP, "expiresAt", expiresP->value.s));
           corTreeChildAdd(outP, outAttrP);
           groupAdd(allocP, groupsP, "", outP);
         }

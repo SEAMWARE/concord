@@ -357,7 +357,7 @@ static bool isNullUri(CorNode* valueP)
 //
 static const char* ownMemberV[] =
 {
-  "type", "datasetId", "observedAt", "createdAt", "modifiedAt", "deletedAt", "unitCode", "instanceId", "lang",
+  "type", "datasetId", "observedAt", "createdAt", "modifiedAt", "deletedAt", "expiresAt", "unitCode", "instanceId", "lang",
   "previousValue", "previousObject", "previousObjectList", "previousValueList", "previousLanguageMap", "previousVocab", "previousJson",
   "previousDateTimeValue", "previousDateValue", "previousTimeValue",
   NULL
@@ -394,6 +394,7 @@ typedef struct Flatten
   void*             ctx;
   Envelope*         envP;          // in allocP: the records point at its tenant and source
   const char*       scope;         // NGSI-LD: the Scope of the entity being flattened; NULL: none
+  int64_t           expiresAt;     // NGSI-LD: its expiresAt; 0: none
   int               records;
 } Flatten;
 
@@ -459,6 +460,7 @@ static void recordInit(Flatten* fP, ConcordRecord* recP, const char* entityId, c
   recP->tenant     = (fP->envP->tenant[0] != 0) ? fP->envP->tenant : NULL;
   recP->servicePath = (fP->envP->servicePath[0] != 0) ? fP->envP->servicePath : NULL;
   recP->scope      = fP->scope;
+  recP->entityExpiresAt = fP->expiresAt;
   recP->entityId   = entityId;
   recP->entityType = entityType;
   recP->receivedAt = fP->envP->receivedAt;
@@ -567,6 +569,7 @@ static int instanceFlatten(Flatten* fP, const char* entityId, const char* entity
   rec.createdAt  = isoTimeParse(stringMember(instP, "createdAt"));
   rec.modifiedAt = isoTimeParse(stringMember(instP, "modifiedAt"));
   rec.deletedAt  = isoTimeParse(stringMember(instP, "deletedAt"));
+  rec.expiresAt  = isoTimeParse(stringMember(instP, "expiresAt"));
 
   CorNode* valueP = NULL;
   for (int ix = 0; (valueMemberV[ix] != NULL) && (valueP == NULL); ix++)
@@ -651,11 +654,12 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
   }
 
   //
-  // The type and the Scope: an entity's own members, on each of its records, as the id is
+  // The type, the Scope and expiresAt: an entity's own members, on each of its records, as the id is
   //
   const char* entityType = joinedStrings(fP->allocP, corTreeLookup(entityP, "type"));
 
-  fP->scope = joinedStrings(fP->allocP, corTreeLookup(entityP, "scope"));
+  fP->scope     = joinedStrings(fP->allocP, corTreeLookup(entityP, "scope"));
+  fP->expiresAt = isoTimeParse(stringMember(entityP, "expiresAt"));
 
   //
   // The entity deleted
@@ -683,7 +687,7 @@ static int entityFlatten(Flatten* fP, CorNode* entityP)
     const char* name = attrP->name;
 
     if ((strcmp(name, "id") == 0) || (strcmp(name, "type") == 0) || (strcmp(name, "@context") == 0) || (strcmp(name, "scope") == 0) ||
-        (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0))
+        (strcmp(name, "createdAt") == 0) || (strcmp(name, "modifiedAt") == 0) || (strcmp(name, "deletedAt") == 0) || (strcmp(name, "expiresAt") == 0))
       continue;
 
     if (attrP->type == CorArray)
@@ -899,6 +903,7 @@ int flattenEntry(const char* data, int dataLen, ChangeCache* cacheP, CorAlloc* a
   f.recordCb = recordCb;
   f.ctx      = ctx;
   f.scope    = NULL;
+  f.expiresAt = 0;
   f.records  = 0;
 
   //
