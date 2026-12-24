@@ -1,0 +1,25 @@
+#!/bin/bash
+#
+# FILE            concordRun - the e2e tests' concord: the built one, or, with COR_VALGRIND=1 (corTest --vt), the
+#                 same under valgrind
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The tests start concord as `test/concordRun <options> &` and stop it with SIGTERM: concord's process is this one
+# (exec), so $! is concord's - or valgrind's, which then writes its report on concord's exit.
+#
+# Under valgrind (corTest sets COR_VALGRIND=1, COR_VALGRIND_LOG and COR_TREE_HEAP=malloc): the report goes to
+# $COR_VALGRIND_LOG.<pid>.vg, where corTest reads it - a definite or indirect leak, or an error, fails the test.
+# COR_VALGRIND_ORIGINS=no leaves --track-origins out (faster; an uninitialised value is then found but not traced).
+#
+top=$(cd "$(dirname "$0")/.." && pwd)
+
+if [ "${COR_VALGRIND:-0}" = 1 ]; then
+  exec valgrind --leak-check=full --show-leak-kinds=definite,indirect --errors-for-leak-kinds=none \
+                --track-origins="${COR_VALGRIND_ORIGINS:-yes}" --num-callers=40 --child-silent-after-fork=yes \
+                --suppressions="$top/test/valgrind.supp" --log-file="${COR_VALGRIND_LOG:-/tmp/concordValgrind}.%p.vg" \
+                "$top/concord" "$@"
+fi
+
+exec "$top/concord" "$@"

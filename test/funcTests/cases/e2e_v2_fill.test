@@ -1,0 +1,22 @@
+#
+# FILE            e2e_v2_fill.test - test/e2e-v2-fill.sh, as one test: its FAILED lines, if any, and its exit code
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+--NAME--
+an NGSIv2 gap filled from coraine's history (the NGSI-LD temporal API), beside an NGSI-LD one
+
+--TAGS--
+e2e v2-fill
+
+--INIT--
+# test/e2e-v2-fill.sh starts its own broker and concord
+
+--RUN--
+e2eRun v2-fill
+
+--EXPECT--
+e2e-v2-fill: exit code 0
+--TEARDOWN--
+# test/e2e-v2-fill.sh stops what it started

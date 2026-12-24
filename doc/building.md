@@ -31,7 +31,8 @@ git clone https://github.com/SEAMWARE/concord.git && make -C concord
 | `make BUILD=debug` | `-g -O0`, and the traces (`--traceLevels`) |
 | `make c17` | the same with `-std=c17` |
 | `make install` | `$PREFIX/bin/concord` and `$PREFIX/lib/concord/sinks/` (`PREFIX=/usr/local`; `DESTDIR` for packaging). `--pluginDir`'s default is `$PREFIX/lib/concord/sinks` of the build |
-| `make test` | the e2e tests ([Testing](testing.md)) |
+| `make test` | the e2e tests ([Testing](testing.md)), by corTest |
+| `make valgrind` | the same, concord under valgrind: a leak or a memory error fails its test |
 | `make docs` | this site, into `html/` (`pip install -r doc/requirements.txt` first) |
 
 ## The Docker image

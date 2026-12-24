@@ -100,7 +100,7 @@ subsStatus() { curl -s "${H[@]}" "$B/subscriptions/$1" | python3 -c 'import sys,
 concordStart()
 {
   mkdir -p "$work/$1"
-  "$here/concord" --brokerUrl http://localhost:$brokerPort --ngsi v2 --tenants acme --port $port --notifyUrl http://$notifyHost:$port \
+  "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --ngsi v2 --tenants acme --port $port --notifyUrl http://$notifyHost:$port \
                  --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/records.jsonl" \
                  --checkInterval 1 --logDir "$work/$1" > "$work/$1.out" 2>&1 &
   concordPid=$!

@@ -37,7 +37,7 @@ for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; 
 pids=""
 for s in a b; do
   port=$([ $s = a ] && echo 8668 || echo 8669)
-  "$here/concord" --brokerUrl http://localhost:$brokerPort --port $port --notifyUrl http://localhost:$port --source $s \
+  "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $port --notifyUrl http://localhost:$port --source $s \
                  --journalDir "$work/journal-$s" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/records-$s.jsonl" \
                  --logDir "$work/log${s^^}" > "$work/concord-$s.out" 2>&1 &
   pids="$pids $!"

@@ -84,7 +84,7 @@ untilThrough()
 concordStart()
 {
   local n=$1; shift
-  "$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl "${notifyUrl:-http://localhost:$concordPort}" \
+  "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl "${notifyUrl:-http://localhost:$concordPort}" \
                  --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$records" \
                  --jsonlFailWhile "$failFile" --logDir "$work/log$n" --checkInterval 2 "$@" > "$work/concord$n.out" 2>&1 &
   concordPid=$!

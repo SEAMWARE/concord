@@ -47,7 +47,7 @@ parquetKeys() { q "SELECT key FROM $pq ORDER BY key" | sort; }
 brokerPid=$!
 for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
 
-"$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
+"$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                --journalDir "$work/journal" --sinks jsonl,parquet --pluginDir "$here/sinks" --jsonlFile "$records" \
                --parquetDir "$pdir" --parquetFailWhile "$failFile" --logDir "$work/log" > "$work/concord.out" 2>&1 &
 concordPid=$!

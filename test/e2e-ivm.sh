@@ -120,7 +120,7 @@ n=0
 concordStart()
 {
   n=$((n + 1)); mkdir -p "$work/log$n"
-  "$here/concord" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
+  "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                  --journalDir "$work/journal" --sinks kafka --pluginDir "$here/sinks" --kafkaTopic $topic \
                  --kafkaFlushTimeout 5 --logDir "$work/log$n" --checkInterval 2 > "$work/concord$n.out" 2>&1 &
   concordPid=$!
