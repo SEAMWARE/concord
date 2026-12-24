@@ -16,7 +16,9 @@ script's whole output is in `/tmp/concordTest/<script>.log`, its files in `/tmp/
 **Under valgrind** (`corTest --vt`), every concord a test starts runs in valgrind (`test/concordRun`), and is stopped
 with SIGTERM: a definite or indirect leak, or a memory error (an invalid read or write, an uninitialised value, a
 bad free) fails the test - its report is `/tmp/corValgrind.<test>.<pid>.vg`. `test/valgrind.supp` holds what is not
-concord's, each entry with the reason.
+concord's, each entry with the reason. A test goes on once its concord is ready (`test/concordWait`): `/health`
+answers and the log says how the subscriptions went, made or the broker not answering - under valgrind a start
+takes seconds (loading DuckDB, 8 s on a CI runner), and a change made before the subscription is not notified.
 
 | test | what it forces and checks |
 |---|---|

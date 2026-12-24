@@ -35,7 +35,7 @@ last()   { tail -n 1 "$records" | python3 -c 'import sys, json; r = json.load(sy
 "$here/test/concordRun" --brokerUrl http://localhost:1 --port $port --journalDir "$work/journal" --sinks jsonl \
                 --pluginDir "$here/sinks" --jsonlFile "$records" --logDir "$work/log" > "$work/concord.out" 2>&1 &
 pid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$port/health && break; sleep 0.1; done
+"$here/test/concordWait" $port "$work/log" || echo "FAILED  concord on port $port not ready"
 
 notify()    # notify <temperature> <its modifiedAt>
 {

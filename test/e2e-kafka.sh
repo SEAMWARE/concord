@@ -60,7 +60,7 @@ for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; 
                --journalDir "$work/journal" --sinks kafka --pluginDir "$here/sinks" --kafkaTopic $topic \
                --kafkaFlushTimeout 5 --logDir "$work/log" > "$work/concord.out" 2>&1 &
 concordPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$concordPort/health && break; sleep 0.1; done
+"$here/test/concordWait" $concordPort "$work/log" || echo "FAILED  concord on port $concordPort not ready"
 sleep 0.5
 
 E=urn:ngsi-ld:Machine:M1

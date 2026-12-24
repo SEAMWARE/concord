@@ -37,7 +37,7 @@ start()
   "$here/test/concordRun" --brokerUrl http://localhost:1 --port $port --journalDir "$work/journal" --sinks jsonl \
                  --pluginDir "$here/sinks" --jsonlFile "$work/records.jsonl" --logDir "$work/$1" $2 > "$work/$1.out" 2>&1 &
   pid=$!
-  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$port/health && break; sleep 0.1; done
+  "$here/test/concordWait" $port "$work/$1" || echo "FAILED  concord on port $port not ready"
 }
 
 client()     # client <n>: notifications until concord is gone; "<entity id> <status> <curl's exit code>" per line
@@ -85,7 +85,12 @@ first=$pid
 "$here/test/concordRun" --brokerUrl http://localhost:1 --port $((port + 1)) --journalDir "$work/journal" --sinks jsonl \
                --pluginDir "$here/sinks" --jsonlFile "$work/records2.jsonl" --logDir "$work/log3" > "$work/log3.out" 2>&1 &
 second=$!
-sleep 2
+# Until it exits, or answers on its port (it started) - not a fixed time: under valgrind a start takes seconds
+for i in $(seq 1 1200); do
+  kill -0 $second 2>/dev/null || break
+  curl -s -o /dev/null http://localhost:$((port + 1))/health && break
+  sleep 0.1
+done
 if kill -0 $second 2>/dev/null; then secondState=running; kill -TERM $second; wait $second 2>/dev/null; else secondState=exited; fi
 check "3 a second concord on the journal: it does not start" "$secondState" exited
 check "3 it says why"         "$(command grep -c 'in use by another concord' "$work/log3/concord.log" 2>/dev/null)" 1

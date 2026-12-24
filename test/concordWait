@@ -1,0 +1,29 @@
+#!/bin/bash
+#
+# FILE            concordWait - wait until a concord the e2e tests started is ready: its port answers and its start is over
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+#   test/concordWait <port> <logDir>
+#
+# Ready: GET /health answers, and concord.log in <logDir> says how its subscriptions went - made ("subscription(s)
+# on"), or the broker not answering ("does not answer"). /health answers before the subscriptions are made: a test
+# that changed the broker then would make changes that no subscription sees.
+#
+# Up to 120 s each: under valgrind (corTest --vt) a start takes seconds - loading DuckDB took 8 s on a CI runner.
+# Not ready by then: says so on stderr, exit 1.
+#
+port=$1
+log="$2/concord.log"
+
+for i in $(seq 1 1200); do curl -s -o /dev/null "http://localhost:$port/health" && break; sleep 0.1; done
+curl -s -o /dev/null "http://localhost:$port/health" || { echo "concordWait: concord on port $port: no /health after 120 s" >&2; exit 1; }
+
+for i in $(seq 1 1200); do
+  awk '/subscription\(s\) on |does not answer/ { found = 1 } END { exit !found }' "$log" 2> /dev/null && exit 0
+  sleep 0.1
+done
+
+echo "concordWait: concord on port $port: its start not over after 120 s ($log)" >&2
+exit 1
