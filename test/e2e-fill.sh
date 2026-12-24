@@ -7,7 +7,8 @@
 #
 # Against a throwaway coraine that keeps the history (--database corDB --troe corDB), into the jsonl sink:
 #
-#   1  concord stopped; meanwhile three updates, an attribute deleted, an entity created; concord started: the gap
+#   1  concord stopped; meanwhile three updates, an attribute deleted, an entity deleted (its only change in the gap's
+#      time - the history query must give it for its deletion alone), an entity created; concord started: the gap
 #      record, then the changes of the gap - each update, the deletion, the new entity - then one gapFilled record with
 #      the gap's gapFrom and receivedAt; the change that closed the gap written once (a fill brings it again: the
 #      same key, no record). In the same gap an attribute with a sub-attribute, then updated through NGSI-LD and
@@ -130,8 +131,9 @@ command grep -q "API plugin 'ngsiv2'.*not found" "$work/coraine.out" && { v2=no;
 
 concordStart
 check "a create" "$(req POST /entities '{"id":"urn:ngsi-ld:Machine:M1","type":"Machine","temp":{"type":"Property","value":1},"name":{"type":"Property","value":"a"}}')" "201"
-sleep 2
-check "its two records" "$(count)" "2"
+check "another" "$(req POST /entities '{"id":"urn:ngsi-ld:Machine:M0","type":"Machine","temp":{"type":"Property","value":0}}')" "201"
+sleep 3                    # M0's only change in the gap's time (and its margin) is its deletion
+check "their three records" "$(count)" "3"
 
 #
 # 1 - a gap filled
@@ -139,6 +141,7 @@ check "its two records" "$(count)" "2"
 concordStop
 temp 101; temp 102; temp 103
 req DELETE /entities/urn:ngsi-ld:Machine:M1/attrs/name > /dev/null
+req DELETE /entities/urn:ngsi-ld:Machine:M0 > /dev/null
 req POST /entities '{"id":"urn:ngsi-ld:Machine:M2","type":"Machine","temp":{"type":"Property","value":7}}' > /dev/null
 req POST /entities '{"id":"urn:ngsi-ld:Machine:M3","type":"Machine","scope":["/a","/b"],"temp":{"type":"Property","value":8}}' > /dev/null
 req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs '{"speed":{"type":"Property","value":5,"accuracy":{"type":"Property","value":0.5}}}' > /dev/null
@@ -160,6 +163,8 @@ print(d.get("createdAt") == c["createdAt"], d.get("modifiedAt") == c["modifiedAt
 check "1: the Scope of two, on each record of its entity" "$(py '
 print(sorted({str(r.get("scope")) for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M3"}))')" "['/a,/b']"
 check "1: no record is a scope attribute" "$(py 'print(sum(1 for r in R if r.get("attr") == "scope"))')" "0"
+check "1: an entity deleted in the gap, no other change of it there: its deletion" "$(py '
+print(sum(1 for r in R if r["op"] == "deleted" and r.get("entityId") == "urn:ngsi-ld:Machine:M0" and "attr" not in r))')" "1"
 check "1: the entity created in the gap" "$(py 'print(sum(1 for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M2" and r.get("value") == 7))')" "1"
 check "1: gapFilled names the gap (gapFrom, receivedAt)" "$(py '
 g = [r for r in R if r["op"] == "gap"][0]; f = [r for r in R if r["op"] == "gapFilled"][0]

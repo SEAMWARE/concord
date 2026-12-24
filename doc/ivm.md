@@ -1,0 +1,98 @@
+# Incremental views (IVM)
+
+An **IVM engine** (Incremental View Maintenance) keeps the result of a SQL query up to date as its input changes:
+each change updates the result, nothing is computed again from the start. concord's [Kafka sink](sinks.md#kafka)
+is such an input: a record per change of an attribute instance, and the deletions. With an engine reading the
+topic, "the value of every attribute now", "the average temperature per machine type", "the changes per hour" are
+tables that are always current, read with plain SQL.
+
+concord does not maintain views itself. The pieces:
+
+| piece | what it does | here |
+|---|---|---|
+| the broker | the entities, and their notifications to concord | any NGSI-LD or NGSIv2 broker ([Brokers](brokers.md)); coraine also fills gaps |
+| concord | the notifications as records, gaps filled | `--sinks kafka` |
+| Kafka | the records, kept in order of arrival | a topic (`--kafkaTopic`) |
+| the IVM engine | reads the topic, keeps the views | [RisingWave](#risingwave) (tested); [others](#other-engines) |
+| the views | the SQL of what is wanted | [`ivm/risingwave.sql`](ivm/risingwave.sql): the base views, and two examples |
+| what reads the views | dashboards, applications, reports | through the engine's SQL interface (RisingWave: the PostgreSQL protocol) |
+
+## What the records give a view
+
+What concord promises is in [The record](records.md) and [Gaps, duplicates and what "no loss" means](guarantees.md).
+What a view needs from it:
+
+- **Append only.** A record is a change; it is never changed or withdrawn later. A deletion is a record of its own.
+- **An attribute instance** is named by `source`, `tenant`, `entityId`, `attr` and `datasetId` - for NGSIv2 also
+  `servicePath` and `entityType` (an NGSIv2 entity is named by its service path, type and id). An NGSI-LD entity's
+  type is not part of its name: a type may be added to an entity.
+- **The change's time** is `modifiedAt` for an update and `deletedAt` for a deletion. A deletion has a `modifiedAt` too -
+  that of the value it deleted - so a view that orders by `modifiedAt` alone puts a deletion beside the value it
+  deleted, not after it.
+- **Arrival is not change order.** A gap's fill comes after the notification that closed the gap, which is newer
+  than the fill's changes ([Order](guarantees.md#order)); with several broker instances, a later change can arrive
+  before an earlier one. On the topic, the last record of an attribute is not always its newest change.
+- **Duplicates** have the same `key`: a write made again (Kafka delivers at least once), a fill's margin, the
+  attributes written again after a gap with the key of their earlier record ([Duplicates](guarantees.md#duplicates)).
+- **Deletions**: an attribute instance (`op` `deleted`, with `attr`); an entity (`op` `deleted`, no `attr`) - its
+  attributes are gone with it, without a record each; an expiry is the deletion the broker reports
+  ([Deletions](records.md#deletions)). An entity created again has newer changes than its deletion.
+- **Gaps**: a `gap` record says concord may have missed changes of a tenant from `gapFrom` to `receivedAt`; a
+  `gapFilled` record with the same `gapFrom`, that the gap's changes are on the topic before it. While a gap is open
+  the views lack its changes.
+- **Values** come in several JSON types: `value` is a number, a string, a boolean or JSON, as the attribute has it.
+
+## What a view does with them
+
+- **Each change once**: one record per `key` before counting changes - a duplicate is the same change.
+- **The value now**: per attribute instance, the record with the newest change time; none if that record is a
+  deletion, or if the entity has a deletion newer than it.
+- **Not the last message**: an upsert source (Kafka's message key as the row's key, the last message wins) or a
+  compacted topic gives an attribute the value that arrived last - after a gap's fill, an older one. The topic's
+  message key is the entity id, for order per entity on a partition; it is not the attribute instance.
+- **Time windows by the change's time, with no watermark** - or one that waits longer than the longest gap and its
+  fill. A change that arrives late counts in its own window. A watermark shorter than that drops a gap's changes.
+
+## RisingWave
+
+Tested with RisingWave 3.1.2 (2026-12-24), one node:
+
+```bash
+docker run -d --name risingwave --network host risingwavelabs/risingwave:v3.1.2 single_node
+psql -h localhost -p 4566 -d dev -U root -v topic=concord.records -v kafka=localhost:9092 -f doc/ivm/risingwave.sql
+```
+
+`kafka` is the bootstrap servers as RisingWave reaches them. The topic must exist when the source is made: Kafka makes
+it at concord's first record (`auto.create.topics.enable`), or make it first. With `--kafkaTopicPerType`, make a
+source per topic.
+
+[`ivm/risingwave.sql`](ivm/risingwave.sql) makes:
+
+| | |
+|---|---|
+| `concord_records` | the source: the topic as concord writes it; `value`, `object`, `geometry`, `subAttrs` as JSONB |
+| `concord_changes` | each change once (one record per `key`), with `changedAt`, the change's time |
+| `concord_entity_deletions` | each entity's last deletion |
+| `concord_now` | each attribute instance's value now |
+| `concord_gaps` | each gap, and whether it was filled (`filled`, `filledInstances`) |
+| `concord_numbers_now` | example: per entity type and attribute, the count, average, minimum and maximum of the numbers now |
+| `concord_changes_hourly` | example: per hour (by `changedAt`), entity type and attribute, the changes |
+
+The views over `concord_now` and `concord_changes` are the user's: the two examples show the two kinds, the values now
+and the history. A number in `value` is read with `"value"::FLOAT8`, a string with `"value" #>> '{}'`.
+
+```sql
+SELECT "entityId", "value" FROM concord_now WHERE "attr" = 'temperature' AND "value"::FLOAT8 > 80;
+```
+
+What RisingWave keeps: `concord_changes` keeps every change (the history, without duplicates); `concord_now` a row
+per attribute instance. Both are kept in RisingWave's own storage and grow with what concord writes.
+
+[`test/e2e-ivm.sh`](testing.md) runs the file as it is here: entities created, updated and deleted, an attribute
+instance with a datasetId, a gap filled whose records arrive after a newer change, a record put on the topic twice -
+and `concord_now` must equal the broker's entities after each.
+
+## Other engines
+
+Materialize, Flink SQL and Feldera read Kafka JSON topics too; their recipes, tested as RisingWave's is, are on the
+[roadmap](roadmap.md). What [a view does](#what-a-view-does-with-them) holds for each.

@@ -35,7 +35,7 @@ written. Its messages may still arrive later - then a retried batch puts them th
 ([options](options.md)). librdkafka's own messages go to concord's log.
 
 Read it with Spark Structured Streaming (`spark.readStream.format("kafka")`), Flink's Kafka source, or Snowflake's
-Kafka connector.
+Kafka connector; or with an IVM engine that keeps views of it up to date ([Incremental views](ivm.md)).
 
 ## parquet
 

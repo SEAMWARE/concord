@@ -11,6 +11,8 @@ Snowflake, Flink.
   GIS tools and Spark (Apache Sedona) that read it.
 - **Object storage for the parquet sink** - S3 and compatible stores (MinIO), through DuckDB's httpfs.
 - **Fewer, larger Parquet files** - a compaction of a day's files when the day is over.
+- **IVM recipes for Materialize, Flink SQL and Feldera** - as RisingWave's ([Incremental views](ivm.md)): the views
+  of `doc/ivm/<engine>.sql`, each tested end to end against the broker's entities.
 - **Other brokers in the tests** - the e2e tests against Scorpio, Stellio and Orion-LD as well as coraine.
 - **Metrics** - Prometheus `GET /metrics`: notifications taken, refused, records per sink, backlog, gaps.
 - **Credentials** - a token (or OAuth2 client credentials) toward the broker, for its subscriptions and the gap
@@ -26,10 +28,13 @@ Snowflake, Flink.
 - **MQTT notifications** - concord as an MQTT subscriber, for brokers that notify over MQTT (TS 104-243).
 - **Snowflake** - through its Kafka connector today; a sink of its own (Snowpipe Streaming) if that is asked for.
 - **Packages** - `.deb` packages and multi-architecture images (amd64, arm64), as coraine has.
+- **A topic of the values now** - beside the history, a compacted topic with a message per attribute instance (its
+  newest change; a deletion as a tombstone), for engines and readers that keep only the last message per key. It
+  needs concord to know each instance's newest change across restarts, and an entity deletion's instances.
 - **A sink added later from the journal's end** - an option for a new sink to start with what comes next, not with
   the oldest notification the journal holds.
 
 ## Not planned
 
 - **Transforming records** (renaming, aggregating, filtering by value): that is for what reads the history - Spark,
-  Flink, a database. concord keeps the history as the broker told it.
+  Flink, a database, an IVM engine ([Incremental views](ivm.md)). concord keeps the history as the broker told it.

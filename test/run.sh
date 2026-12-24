@@ -7,7 +7,8 @@
 #
 # Needs coraine on the PATH (each test runs a copy of it as its broker, on port 1036) and the ports 8668-8669 free.
 # The parquet test runs where sinks/parquet.so was built; the kafka test where a Kafka answers on localhost:9092 in
-# the docker container KAFKA_CONTAINER (default concord-kafka); the NGSIv2 test runs against coraine (its ngsiv2 API
+# the docker container KAFKA_CONTAINER (default concord-kafka); the IVM test where, beside that Kafka, a RisingWave
+# answers (RISINGWAVE_HOST:RISINGWAVE_PORT, default localhost:4566); the NGSIv2 test runs against coraine (its ngsiv2 API
 # plugin) and, where Docker runs, against Orion - otherwise each is skipped, and said so.
 #
 #   test/run.sh [workDir]        (default: a new directory under /tmp; each test's files in a sub-directory)
@@ -20,9 +21,13 @@ failed=""
 
 command -v coraine > /dev/null || { echo "run.sh: coraine is not on the PATH"; exit 1; }
 
-for t in guarantees keys stop order subattrs fill v2-fill v2 v2-orion parquet kafka; do
+for t in guarantees keys stop order subattrs fill v2-fill v2 v2-orion parquet kafka ivm; do
   if [ $t = parquet ] && [ ! -f "$here/../sinks/parquet.so" ]; then
     echo "=== e2e-$t: SKIPPED (no sinks/parquet.so - DuckDB not found at build time)"; continue
+  fi
+  if [ $t = ivm ] && ! { docker exec "${KAFKA_CONTAINER:-concord-kafka}" true 2> /dev/null &&
+                         psql -h "${RISINGWAVE_HOST:-localhost}" -p "${RISINGWAVE_PORT:-4566}" -U root -d dev -tAc "SELECT 1" > /dev/null 2>&1; }; then
+    echo "=== e2e-$t: SKIPPED (no Kafka container ${KAFKA_CONTAINER:-concord-kafka}, or no RisingWave on ${RISINGWAVE_HOST:-localhost}:${RISINGWAVE_PORT:-4566})"; continue
   fi
   if [ $t = kafka ] && ! docker exec "${KAFKA_CONTAINER:-concord-kafka}" true 2> /dev/null; then
     echo "=== e2e-$t: SKIPPED (no Kafka container ${KAFKA_CONTAINER:-concord-kafka})"; continue
