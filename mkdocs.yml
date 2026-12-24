@@ -32,6 +32,7 @@ nav:
   - Writing a sink: writing-a-sink.md
   - Building from source: building.md
   - Testing: testing.md
+  - Releasing: releasing.md
   - Roadmap: roadmap.md
   - FIWARE GE checklist: fiware-ge-checklist.md
   - History:
