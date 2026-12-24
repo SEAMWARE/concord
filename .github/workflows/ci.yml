@@ -22,6 +22,7 @@ concurrency:
 env:
   DUCKDB_VERSION: "2.0.1"
   CORAINE_IMAGE: quay.io/seamware/coraine:0.11.1-post-2026-12-23-820a9173      # 0.11.1, the ngsiv2 API plugin, corDB#71, expiry (coraine#819-821) and expiresAtHistory (coraine#823); a release tag once one has it
+  RISINGWAVE_IMAGE: risingwavelabs/risingwave:v3.1.2      # the IVM test (doc/ivm.md)
   COR_LIBS_LIST: corBase corLog corAlloc corArgs corTree corJson corHttp corRest
 
 jobs:
@@ -37,7 +38,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev
+          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev postgresql-client
 
       - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
         run: |
@@ -79,6 +80,14 @@ jobs:
           docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
           for i in $(seq 1 60); do
             docker exec concord-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break
+            sleep 1
+          done
+
+      - name: RisingWave, for the IVM test
+        run: |
+          docker run -d --name concord-risingwave --network host "$RISINGWAVE_IMAGE" single_node
+          for i in $(seq 1 120); do
+            psql -h localhost -p 4566 -U root -d dev -tAc "SELECT 1" > /dev/null 2>&1 && break
             sleep 1
           done
 

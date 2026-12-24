@@ -19,13 +19,19 @@ throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, fr
 | `e2e-v2-fill.sh` | an NGSIv2 and an NGSI-LD gap filled from coraine's history (`--troe corDB --apiPlugins ngsiv2`), two concords, each with an NGSI-LD and an NGSIv2 selection of the same entities: one running all along, one stopped during the changes. Each change of the gap - an attribute of each NGSIv2 kind, with metadata; updates; attribute deletions; entities in four service paths, one created before the gap; an entity moved to another Scope, updated and deleted; an entity deleted; an entity and an attribute instance expired (`expiresAt`), read after it: a deletion each, once an API; `expiresAt` and `entityExpiresAt` on the NGSI-LD records - filled as a record equal to the running one's, NGSIv2's and NGSI-LD's (the Scope of the time on each); no record more; the change that closed the gap written once; a second gap with one change an attribute (which only the NGSIv2 selection's own fill finds new) |
 | `e2e-parquet.sh` | the parquet sink beside jsonl: the same keys; each value in its typed column; several Relationship targets; the Scope; the day partition; parquet down while jsonl goes on, then the same rows, none twice; timestamps with time zone, the same instants as jsonl's |
 | `e2e-kafka.sh` | the kafka sink: messages keyed by entity; Kafka paused past `--kafkaFlushTimeout` while updates come - none lost, a message twice counted (at least once) |
+| `e2e-ivm.sh` | the kafka sink into RisingWave, through [`doc/ivm/risingwave.sql`](ivm/risingwave.sql) as it is: entities created, updated, an attribute deleted, an entity deleted, an attribute instance with a datasetId - `concord_now` equal to the broker's entities; a deletion ordered by its `deletedAt`; a gap filled whose records arrive after the newer change that closed it - on the topic the attribute's last record is older, `concord_now` still the broker's; the gap filled in `concord_gaps`; each change once in `concord_changes` and the hourly counts; a record put on the topic again - once in `concord_changes`; the numbers' count and average as the broker's |
 | `e2e-jsonl.sh` | a create, an update, deletions - the records printed, to look at |
 
 The parquet test runs where the parquet sink is built; the NGSIv2 test against Orion where Docker runs, and against
-coraine where it has its `ngsiv2` API plugin (CI runs coraine's image `0.11.1-post-2026-12-22-58341824`, which has it;
+coraine where it has its `ngsiv2` API plugin (CI runs coraine's image `0.11.1-post-2026-12-23-820a9173`, which has it;
 the release image 0.11.1 has not); the kafka test needs a Kafka on `localhost:9092`:
 
     docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
+
+the IVM test needs that Kafka, `psql`, and a RisingWave (`RISINGWAVE_HOST`, `RISINGWAVE_PORT`; default
+`localhost:4566`) that reaches the Kafka as `localhost:9092`:
+
+    docker run -d --name concord-risingwave --network host risingwavelabs/risingwave:v3.1.2 single_node
 
 Hidden options make the failures happen on demand: `--jsonlFailWhile <file>` and `--parquetFailWhile <file>` (the
 sink fails while the file exists), `--testJournalDelay <ms>` (each journal write held), `--testFillDelay <ms>` (each

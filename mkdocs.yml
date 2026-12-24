@@ -25,6 +25,7 @@ nav:
   - What is kept - subscriptions and selections: selections.md
   - The record: records.md
   - Sinks: sinks.md
+  - Incremental views (IVM): ivm.md
   - Gaps, duplicates and what "no loss" means: guarantees.md
   - Operating concord: operations.md
   - Brokers: brokers.md
