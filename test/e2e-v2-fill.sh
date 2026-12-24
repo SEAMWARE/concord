@@ -133,7 +133,7 @@ check "1 E3 deleted"              "$(v2 DELETE /entities/$E3 /floor4)" 204
 check "1 E0 deleted"              "$(v2 DELETE /entities/$E0 /floor0)" 204
 LD=http://localhost:$brokerPort/ngsi-ld/v1
 ld()     { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$LD$2" -H 'NGSILD-Tenant: acme' ${3:+-H 'Content-Type: application/json' --data-binary "$3"}; }
-expires=$(date -u -d '+2 seconds' +%FT%T.%3NZ)
+expires=$(date -u -d '+2 seconds' +%FT%T.%N | cut -c1-23)Z      # not %3N: uutils' date pads it on the right (.015 -> 150)
 check "1 E4 created in /floor5, expiring" "$(ld POST /entities '{"id":"urn:ngsi-ld:Room:R4","type":"Room","scope":"/floor5","expiresAt":"'$expires'","temperature":{"type":"Property","value":4}}')" 201
 check "1 E5 created in /floor5, an attribute expiring" "$(ld POST /entities '{"id":"urn:ngsi-ld:Room:R5","type":"Room","scope":"/floor5",
   "temperature":{"type":"Property","value":5},"visitor":{"type":"Property","value":"v","expiresAt":"'$expires'"}}')" 201
