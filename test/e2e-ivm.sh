@@ -14,9 +14,9 @@
 #
 #   1  entities created and updated, an attribute instance with a datasetId, an attribute deleted, an entity deleted:
 #      concord_now - each attribute instance's value now - equal to the broker's entities
-#   2  concord stopped; three updates, an entity deleted, an entity created; started: the gap filled. The fill's records
-#      came after the change that closed the gap (newer than them) - on the topic, the temperature's last record is not
-#      its value now - and concord_now is the broker's entities again: by the change's time, not by arrival. The gap
+#   2  concord stopped; three updates, an entity deleted (its only change in the gap's time), an entity created;
+#      started: the gap filled. The fill's records came after the change that closed the gap (newer than them) - on the
+#      topic, records of the temperature after a newer one - and concord_now is the broker's entities again: by the change's time, not by arrival. The gap
 #      in concord_gaps, filled; the changes of the hour count each change once, the late ones too
 #   3  a record put on the topic a second time (at least once delivery): concord_changes has it once, and concord_now
 #      is unchanged
@@ -170,6 +170,7 @@ temp 21
 check "1 M1's status deleted" "$(req DELETE /entities/urn:ngsi-ld:Machine:M1/attrs/status)" 204
 check "1 M2 deleted"          "$(req DELETE /entities/urn:ngsi-ld:Machine:M2)" 204
 check "1 concord_now is the broker's entities" "$(converged 1)" equal
+sleep 3                    # M3's only change in the gap's time (and its margin) will be its deletion
 check "1 M2 gone, M1's status gone" "$(command grep -c 'Machine:M2\|status' "$work/now.1")" 0
 check "1 a deletion's change time is its deletedAt, not the modifiedAt it has (its value's before)" \
   "$(sql "SELECT count(*) FILTER (WHERE \"modifiedAt\" IS NOT NULL) || ' ' || count(*) FILTER (WHERE \"changedAt\" <> \"deletedAt\") FROM concord_changes WHERE \"op\" = 'deleted'")" "2 0"
@@ -199,11 +200,11 @@ check "2 M1's temperature now: the closing update's" "$(command grep 'Machine:M1
 
 docker exec $kc /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic $topic --from-beginning \
   --timeout-ms 5000 2>/dev/null | command grep '^{' > "$work/messages"
-check "2 on the topic, M1's temperature's last record is a filled one, older than the closing update" "$(python3 -I -c '
+check "2 on the topic, filled records of M1's temperature after a newer one: arrival is not change order" "$(python3 -I -c '
 import json, sys
 recs = [json.loads(l) for l in open(sys.argv[1])]
 t = [r for r in recs if r.get("entityId") == "urn:ngsi-ld:Machine:M1" and r.get("attr") == "temperature"]
-print(t[-1]["value"] in (101, 102, 103) and t[-1]["modifiedAt"] < max(r["modifiedAt"] for r in t))' "$work/messages")" True
+print(sorted({r["value"] for i, r in enumerate(t) if any(p["modifiedAt"] > r["modifiedAt"] for p in t[:i])}))' "$work/messages")" "[101, 102, 103]"
 
 check "2 each change of M1's temperature once (20, 21, 101-103, the updates from 200 to $closing)" \
   "$(sql "SELECT count(*) FROM concord_changes WHERE \"attr\" = 'temperature' AND \"entityId\" = 'urn:ngsi-ld:Machine:M1'")" "$((5 + closing - 199))"
