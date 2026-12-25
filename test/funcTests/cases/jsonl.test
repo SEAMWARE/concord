@@ -1,0 +1,185 @@
+#
+# FILE            jsonl.test - concord against coraine, into the jsonl sink: the records of each kind of change
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# An entity's attributes of every kind (a Property with a unit, an observedAt and a sub-attribute, a GeoProperty, a
+# Relationship), an update, an attribute deleted, the entity deleted: the records concord writes for them, member by
+# member. The broker's times and the keys made of them are REGEX (in subAttrs, the broker's own: coraine leaves out
+# a fraction's trailing zeros); observedAt is the request's.
+#
+--NAME--
+the jsonl sink: the records of each kind of change
+
+--TAGS--
+jsonl
+
+--INIT--
+brokerStart
+concordStart jsonl 8668
+
+--RUN--
+#
+# 01. An entity created - a record for each attribute
+# 02. Its temperature updated - a record, with the new observedAt
+# 03. Its status deleted - a deletion record, the attribute's
+# 04. The entity deleted - a deletion record, the entity's
+#
+echo "01. An entity created - a record for each attribute"
+echo "==================================================="
+req POST /entities '{"id":"urn:ngsi-ld:Machine:M1","type":"Machine",
+  "temperature":{"type":"Property","value":21.5,"unitCode":"CEL","observedAt":"2026-12-21T10:00:00Z","accuracy":{"type":"Property","value":0.1}},
+  "status":{"type":"Property","value":"running"},"location":{"type":"GeoProperty","value":{"type":"Point","coordinates":[-3.7,40.4]}},
+  "line":{"type":"Relationship","object":"urn:ngsi-ld:Line:L1"}}'
+recordsWait jsonl 4
+records jsonl 1
+echo
+echo
+
+
+echo "02. Its temperature updated - a record, with the new observedAt"
+echo "==============================================================="
+req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs '{"temperature":{"type":"Property","value":22.0,"observedAt":"2026-12-21T10:01:00Z"}}'
+recordsWait jsonl 5
+records jsonl 5
+echo
+echo
+
+
+echo "03. Its status deleted - a deletion record, the attribute's"
+echo "==========================================================="
+req DELETE /entities/urn:ngsi-ld:Machine:M1/attrs/status
+recordsWait jsonl 6
+records jsonl 6
+echo
+echo
+
+
+echo "04. The entity deleted - a deletion record, the entity's"
+echo "========================================================"
+req DELETE /entities/urn:ngsi-ld:Machine:M1
+recordsWait jsonl 7
+records jsonl 7
+echo
+echo
+
+
+--EXPECT--
+01. An entity created - a record for each attribute
+===================================================
+201
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Machine:M1",
+  "entityType": "Machine",
+  "attr": "temperature",
+  "attrType": "Property",
+  "value": 21.5,
+  "unitCode": "CEL",
+  "subAttrs": {"accuracy":{"type":"Property","value":0.1,"createdAt":"REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z)","modifiedAt":"REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z)"}},
+  "observedAt": "2026-12-21T10:00:00.000000Z",
+  "createdAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "modifiedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Machine:M1",
+  "entityType": "Machine",
+  "attr": "status",
+  "attrType": "Property",
+  "value": "running",
+  "createdAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "modifiedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Machine:M1",
+  "entityType": "Machine",
+  "attr": "location",
+  "attrType": "GeoProperty",
+  "value": {"type":"Point","coordinates":[-3.7,40.4]},
+  "geometry": {"type":"Point","coordinates":[-3.7,40.4]},
+  "createdAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "modifiedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Machine:M1",
+  "entityType": "Machine",
+  "attr": "line",
+  "attrType": "Relationship",
+  "object": "urn:ngsi-ld:Line:L1",
+  "createdAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "modifiedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+02. Its temperature updated - a record, with the new observedAt
+===============================================================
+204
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Machine:M1",
+  "entityType": "Machine",
+  "attr": "temperature",
+  "attrType": "Property",
+  "value": 22,
+  "observedAt": "2026-12-21T10:01:00.000000Z",
+  "createdAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "modifiedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+03. Its status deleted - a deletion record, the attribute's
+===========================================================
+204
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "deleted",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Machine:M1",
+  "entityType": "Machine",
+  "attr": "status",
+  "attrType": "Property",
+  "createdAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "modifiedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "deletedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+04. The entity deleted - a deletion record, the entity's
+========================================================
+204
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "deleted",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Machine:M1",
+  "entityType": "Machine",
+  "createdAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "modifiedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "deletedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+--TEARDOWN--
+concordStop jsonl
+brokerStop

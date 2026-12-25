@@ -6,12 +6,22 @@ throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, fr
 
     make test                         # all of them: corTest, on the PATH (SEAMWARE-cor/corTest)
     make valgrind                     # all of them, concord under valgrind: corTest --vt
-    corTest test/funcTests/cases/e2e_keys.test   # one
+    COR_TEST_NO_REAP=on corTest test/funcTests/cases/keys.test   # one
     test/e2e-guarantees.sh <dir>      # one script, its files in <dir>
 
-[corTest](https://github.com/SEAMWARE-cor/corTest) runs each script of the table as one test,
-`test/funcTests/cases/e2e_<script>.test`: its output is the script's failed checks, if any, and its exit code; the
-script's whole output is in `/tmp/concordTest/<script>.log`, its files in `/tmp/concordTest/<script>/`.
+`COR_TEST_NO_REAP=on`: at its start corTest otherwise kills what an earlier run of coraine's tests left - every other
+corTest run, the coraines on ports 1026-1035 and the corTestClients on 77xx, whoever started them. concord's tests use
+none of them; a test stops what an earlier, killed run of its own left (its pid files under `/tmp/concordTest`).
+
+[corTest](https://github.com/SEAMWARE-cor/corTest) runs the tests of `test/funcTests/cases`, of two kinds:
+
+- **a test**, `<name>.test`: it starts the broker and its concords (`--INIT--`), makes its requests and prints what
+  they gave - status codes, the records concord wrote, member by member (`--RUN--`) - and corTest compares that to
+  `--EXPECT--` (the broker's times and the keys made of them as `REGEX()`); a failure shows the difference. The verbs
+  are in `test/funcTests/corTestFunctions.sh`; a concord's files are in `/tmp/concordTest/<name>/`.
+- **a script**, `e2e_<script>.test` (being converted to tests): its output is the script's failed checks, if any, and
+  its exit code; the script's whole output is in `/tmp/concordTest/<script>.log`, its files in
+  `/tmp/concordTest/<script>/`.
 
 **Under valgrind** (`corTest --vt`), every concord a test starts runs in valgrind (`test/concordRun`), and is stopped
 with SIGTERM: a definite or indirect leak, or a memory error (an invalid read or write, an uninitialised value, a
@@ -26,16 +36,16 @@ image the broker is a container that docker starts first, which on a busy CI run
 |---|---|
 | `e2e-guarantees.sh` | **1** a create: a record per attribute. **2** an update: only the changed attribute. **3** the sink down while updates come: nothing written; back, exactly the records missed, none twice; `/health` shows the failures and the backlog, then neither. **4** concord stopped, a change made, started: nothing written again, a gap, then every attribute. **5** a torn journal tail: cut, and the journal goes on. **6** the journal full: 503, and one gap when there is room again. **7** the broker down: no gap; back without the subscription: made again, one gap. **8** concord started before the broker: it runs, subscribes when the broker comes, one gap **9** the broker cannot reach concord (a relay in between, stopped): the failure seen at the next check, and a gap before the next change. |
 | `e2e-fill.sh` | against a coraine that keeps history (`--database corDB --troe corDB`): **1** concord stopped while three updates, an attribute deletion and an entity creation happen: the gap, then each of them, then one `gapFilled` with the gap's times; the change that closed the gap written once; an attribute with a sub-attribute, updated through NGSI-LD and NGSIv2 in the gap (`--apiPlugins ngsiv2`): filled with its sub-attribute, `createdAt` and `modifiedAt` once in it; the deleted attribute's record with the times of its value before; an entity with a Scope of two: `scope` `/a,/b` on its records, no `scope` attribute **2** 25 entities and 150 updates of one attribute in a gap: more than one page of entities and of instances, every change filled **3** concord stopped in the middle of a fill (`--testFillDelay`): kept in `fills`, filled at the next start **4** `--noGapFill`: a gap, no fill **5** a broker without history (422): the gap not filled, the log says why |
-| `e2e-keys.sh` | two concord instances (two sources) on one broker: the same changes, no key in common |
+| `keys.test` | two concord instances (two sources) on one broker: the same changes with the same times, no key in common |
 | `e2e-stop.sh` | SIGTERM while four clients post notifications, each journal write held 300 ms: nothing in the history after a restart that was not answered 200 (a notification kept but left unanswered fails this), and every 200 in it; a second concord on the same journal directory does not start |
-| `e2e-order.sh` | notifications posted out of order, no broker: a change that arrives after a newer one is written; the newer again writes nothing |
-| `e2e-subattrs.sh` | a name given twice in a sub-attribute or an NGSIv2 metadata, no broker: `subAttrs` keeps the first, nested objects too |
+| `order.test` | notifications posted out of order, no broker: a change that arrives after a newer one is written; the newer again writes nothing |
+| `subattrs.test` | a name given twice in a sub-attribute or an NGSIv2 metadata, no broker: `subAttrs` keeps the first, nested objects too |
 | `e2e-v2.sh` | NGSIv2 subscriptions, against coraine (its `ngsiv2` plugin) and Orion (Docker): a record per attribute, the service path in each, a Relationship's target, a geo:json's geometry, the metadata; an update; the same id in another service path (Orion); an attribute deleted (coraine: a record; Orion: none, as [documented](brokers.md#ngsiv2)); an entity deleted; a restart finds both subscriptions by their description, one gap; a subscription deleted, one set inactive: back, a gap each; the same notification in two service paths and for two types: a record each (a key without them fails this); deletions with the builtin `dateDeleted`: `deletedAt` is the broker's time |
 | `e2e-v2-fill.sh` | an NGSIv2 and an NGSI-LD gap filled from coraine's history (`--troe corDB --apiPlugins ngsiv2`), two concords, each with an NGSI-LD and an NGSIv2 selection of the same entities: one running all along, one stopped during the changes. Each change of the gap - an attribute of each NGSIv2 kind, with metadata; updates; attribute deletions; entities in four service paths, one created before the gap; an entity moved to another Scope, updated and deleted; an entity deleted; an entity and an attribute instance expired (`expiresAt`), read after it: a deletion each, once an API; `expiresAt` and `entityExpiresAt` on the NGSI-LD records - filled as a record equal to the running one's, NGSIv2's and NGSI-LD's (the Scope of the time on each); no record more; the change that closed the gap written once; a second gap with one change an attribute (which only the NGSIv2 selection's own fill finds new) |
 | `e2e-parquet.sh` | the parquet sink beside jsonl: the same keys; each value in its typed column; several Relationship targets; the Scope; the day partition; parquet down while jsonl goes on, then the same rows, none twice; timestamps with time zone, the same instants as jsonl's |
 | `e2e-kafka.sh` | the kafka sink: messages keyed by entity; Kafka paused past `--kafkaFlushTimeout` while updates come - none lost, a message twice counted (at least once) |
 | `e2e-ivm.sh` | the kafka sink into an IVM engine - RisingWave, Materialize, Feldera and Flink SQL, a test each - through its recipe as it is ([`doc/ivm/risingwave.sql`](ivm/risingwave.sql), [`doc/ivm/materialize.sql`](ivm/materialize.sql), [`doc/ivm/feldera.sql`](ivm/feldera.sql), [`doc/ivm/flink.sql`](ivm/flink.sql) with [`flink-postgres.sql`](ivm/flink-postgres.sql)): entities created, updated, an attribute deleted, an entity deleted, an attribute instance with a datasetId - `concord_now` equal to the broker's entities; a deletion ordered by its `deletedAt`; a gap filled whose records arrive after the newer change that closed it - on the topic the attribute's last record is older, `concord_now` still the broker's; the gap filled in `concord_gaps`; each change once in `concord_changes` and the hourly counts; a record put on the topic again - once in `concord_changes`; the numbers' count and average as the broker's |
-| `e2e-jsonl.sh` | a create, an update, deletions - the records printed, to look at |
+| `jsonl.test` | the jsonl sink's records, member by member: an entity created with an attribute of each kind (a unit, an `observedAt`, a sub-attribute; a GeoProperty's `geometry`; a Relationship's `object`), an update, an attribute deleted, the entity deleted |
 
 corTest leaves a test out of the run where what it needs is not here, and its first line says what it found
 (`test/funcTests/corTestParams.sh`): the parquet test needs the parquet sink built; the NGSIv2 test against Orion,
