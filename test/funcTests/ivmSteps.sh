@@ -36,7 +36,8 @@ req DELETE /entities/urn:ngsi-ld:Machine:M1/attrs/status
 req DELETE /entities/urn:ngsi-ld:Machine:M2
 echo "concord_now: $(converged 1)"
 cat "$work/now.1"
-echo "deletions with a modifiedAt, deletions whose change time is not their deletedAt: $(sql "SELECT count(*) FROM concord_changes WHERE \"op\" = 'deleted' AND \"modifiedAt\" IS NOT NULL") $(sql "SELECT count(*) FROM concord_changes WHERE \"op\" = 'deleted' AND \"changedAt\" <> \"deletedAt\"")"
+deleted=$(sqlUntil 30 "SELECT count(*) FROM concord_changes WHERE \"op\" = 'deleted' AND \"modifiedAt\" IS NOT NULL" 2)   # Flink's: its own JDBC flush
+echo "deletions with a modifiedAt, deletions whose change time is not their deletedAt: $deleted $(sql "SELECT count(*) FROM concord_changes WHERE \"op\" = 'deleted' AND \"changedAt\" <> \"deletedAt\"")"
 sleep 3                         # M3's only change in the gap's time (and its margin) will be its deletion
 echo
 echo
@@ -96,12 +97,23 @@ copies=$(sql "SELECT count(*) FROM $records WHERE \"key\" = '$key'")      # afte
 head -1 "$work/messages" | docker exec -i $kc /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic $topic 2> /dev/null
 echo "the record once more in the records: $([ "$(sqlUntil 30 "SELECT count(*) FROM $records WHERE \"key\" = '$key'" $((copies + 1)))" = $((copies + 1)) ] && echo yes || echo no)"
 #
-# concord_changes trails the records it is made of (Flink's: the JDBC sink's flush, each second): an update after the
-# record, on the topic's one partition after it - when concord_now has the update (concord_now is made of
-# concord_changes), the record has been through
+# concord_changes trails the records it is made of (Flink's: its own JDBC sink, flushed each second): an update after
+# the record, on the topic's one partition after it - when concord_changes has the update's row (by its key, read from
+# the topic), the record has been through
 #
 temp 300
-for i in $(seq 1 30); do now | command grep -q '^urn:ngsi-ld:Machine:M1|temperature||300$' && break; sleep 1; done
+for i in $(seq 1 10); do          # a new consumer takes seconds to get its first message: 8 s each
+  updateKey=$(docker exec $kc /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic $topic --from-beginning \
+                --timeout-ms 8000 2> /dev/null | python3 -I -c '
+import json, sys
+for l in sys.stdin:
+    if l.startswith("{"):
+        r = json.loads(l)
+        if r.get("entityId") == "urn:ngsi-ld:Machine:M1" and r.get("attr") == "temperature" and r.get("value") == 300: print(r["key"])' | tail -1)
+  [ -n "$updateKey" ] && break
+done
+[ -n "$updateKey" ] || echo "the update (temperature 300) not found on the topic"
+sqlUntil 30 "SELECT count(*) FROM concord_changes WHERE \"key\" = '$updateKey'" 1 > /dev/null
 echo "concord_changes, changes more (the update after it): $(($(sql "SELECT count(*) FROM concord_changes") - changes))"
 echo "concord_now: $(converged 3)"
 echo
