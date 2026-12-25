@@ -212,11 +212,18 @@ kafkaConsume()
 #
 orionStart()
 {
+  local log=/tmp/concordTest/orion.docker.log      # docker's pull progress goes to stderr: kept here, shown on a failure
   orionStop
-  docker network create concord-e2e > /dev/null 2>&1
-  docker run -d --name concord-e2e-mongo --network concord-e2e mongo:8.2 > /dev/null || return 1
-  docker run -d --name concord-e2e-orion --network concord-e2e --add-host=host.docker.internal:host-gateway -p 21036:1026 \
-    "${ORION_IMAGE:-fiware/orion:4.5.0}" -dbURI mongodb://concord-e2e-mongo > /dev/null || { echo "orionStart: the Orion container did not start (port 21036 in use?)"; return 1; }
+  mkdir -p /tmp/concordTest
+  docker network create concord-e2e > "$log" 2>&1
+  if ! docker run -d --name concord-e2e-mongo --network concord-e2e mongo:8.2 >> "$log" 2>&1 ||
+     ! docker run -d --name concord-e2e-orion --network concord-e2e --add-host=host.docker.internal:host-gateway -p 21036:1026 \
+         "${ORION_IMAGE:-fiware/orion:4.5.0}" -dbURI mongodb://concord-e2e-mongo >> "$log" 2>&1
+  then
+    echo "orionStart: a container did not start (port 21036 in use?):" >&2
+    cat "$log" >&2
+    return 1
+  fi
   "$REPO_ROOT/test/httpWait" http://localhost:21036/version
 }
 
