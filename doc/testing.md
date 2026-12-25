@@ -73,6 +73,8 @@ says how it was seen to fail ([CONTRIBUTING](https://github.com/SEAMWARE/concord
 ## CI
 
 Every pull request builds concord (release and C17) and the image, and runs the tests against coraine's image, plain
-and with concord under valgrind. The tests run in four jobs side by side: the IVM tests (tag `ivm`, `corTest --tags ivm`,
-with their engines) and the others (`--skip-tags ivm`), each plain and under valgrind. A service that does not come up
-fails its job, as its tests would otherwise be left out of the run.
+and with concord under valgrind. The tests run in jobs side by side: each IVM engine's test with that engine alone
+(`corTest --match e2e_ivm_<engine>`), and the others (`--skip-tags ivm`), each plain and under valgrind. A service that
+does not come up fails its job, and so does a selection without tests, as a test would otherwise be left out of the run.
+The jobs' Ubuntu packages come from a cache (keyed on the runner image and the package list), not the Ubuntu mirror,
+which is now and then slow.

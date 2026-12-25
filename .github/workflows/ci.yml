@@ -43,10 +43,49 @@ jobs:
         with:
           path: concord
 
-      - name: Packages
+      #
+      # The packages, from the cache when the runner image and the list are those of an earlier run: the Ubuntu mirror
+      # is now and then slow (10-14 min for this step instead of ~20 s, 3 jobs in 44 up to 2026-12-25). A hit installs
+      # the cached .debs with dpkg, without the mirror; a miss installs from the mirror, and the .debs it fetched become
+      # the cache (actions/cache: a pull request's cache is its own; main's serves every branch)
+      #
+      - name: The package list and its cache key
+        id: packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev postgresql-client valgrind
+          list="libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev "
+          list=$(echo $list)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "key=apt-$ImageOS-$ImageVersion-$(echo "$list" | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: The packages' cache
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
+
+      - name: Packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          LIST: ${{ steps.packages.outputs.list }}
+        run: |
+          if [ "${{ steps.apt-cache.outputs.cache-hit }}" = true ] && sudo dpkg -i ~/apt-debs/*.deb; then
+            echo "installed from the cache: $(ls ~/apt-debs/*.deb | wc -l) .debs"
+          else
+            sudo apt-get update
+            mkdir -p ~/apt-debs/partial
+            sudo apt-get install -y -f --no-install-recommends -o Dir::Cache::Archives="$HOME/apt-debs" $LIST
+            sudo chown -R "$USER" ~/apt-debs && rm -rf ~/apt-debs/partial ~/apt-debs/lock
+            ls ~/apt-debs/*.deb > /dev/null || { echo "no .deb fetched"; exit 1; }
+          fi
+
+      - name: The packages' cache, saved
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
 
       - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
         run: |
@@ -84,10 +123,11 @@ jobs:
           cd concord && mkdocs build --strict
 
   #
-  # The e2e tests against coraine's image (corTest), in four jobs that run side by side: the IVM tests (tag ivm, with
-  # their engines) apart from the others, each plain and with concord under valgrind (--vt: a definite or indirect leak,
-  # or a memory error, fails the test). A service that does not come up fails its step: its tests would otherwise be
-  # left out of the run (corTestParams.sh), and the job would pass without them.
+  # The e2e tests against coraine's image (corTest), in jobs that run side by side: an IVM engine's test (with that
+  # engine alone) each, and the others (core, the tests not tagged ivm), each plain and with concord under valgrind
+  # (--vt: a definite or indirect leak, or a memory error, fails the test). A service that does not come up fails its
+  # step, and so does a selection without tests: a test would otherwise be left out of the run (corTestParams.sh) and
+  # the job pass without it.
   #
   e2e:
     name: e2e ${{ matrix.suite }}${{ matrix.valgrind && ', valgrind' || '' }}
@@ -96,17 +136,56 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [core, ivm]
+        suite: [core, risingwave, materialize, feldera, flink]
         valgrind: [false, true]
     steps:
       - uses: actions/checkout@v4
         with:
           path: concord
 
-      - name: Packages
+      #
+      # The packages, from the cache when the runner image and the list are those of an earlier run: the Ubuntu mirror
+      # is now and then slow (10-14 min for this step instead of ~20 s, 3 jobs in 44 up to 2026-12-25). A hit installs
+      # the cached .debs with dpkg, without the mirror; a miss installs from the mirror, and the .debs it fetched become
+      # the cache (actions/cache: a pull request's cache is its own; main's serves every branch)
+      #
+      - name: The package list and its cache key
+        id: packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev postgresql-client valgrind
+          list="libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev ${{ matrix.valgrind && 'valgrind' || '' }} ${{ contains('risingwave materialize flink', matrix.suite) && 'postgresql-client' || '' }}"
+          list=$(echo $list)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "key=apt-$ImageOS-$ImageVersion-$(echo "$list" | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: The packages' cache
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
+
+      - name: Packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          LIST: ${{ steps.packages.outputs.list }}
+        run: |
+          if [ "${{ steps.apt-cache.outputs.cache-hit }}" = true ] && sudo dpkg -i ~/apt-debs/*.deb; then
+            echo "installed from the cache: $(ls ~/apt-debs/*.deb | wc -l) .debs"
+          else
+            sudo apt-get update
+            mkdir -p ~/apt-debs/partial
+            sudo apt-get install -y -f --no-install-recommends -o Dir::Cache::Archives="$HOME/apt-debs" $LIST
+            sudo chown -R "$USER" ~/apt-debs && rm -rf ~/apt-debs/partial ~/apt-debs/lock
+            ls ~/apt-debs/*.deb > /dev/null || { echo "no .deb fetched"; exit 1; }
+          fi
+
+      - name: The packages' cache, saved
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
 
       - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
         run: |
@@ -139,7 +218,7 @@ jobs:
           echo "Kafka not up after 60 s"; exit 1
 
       - name: RisingWave
-        if: matrix.suite == 'ivm'
+        if: matrix.suite == 'risingwave'
         run: |
           docker run -d --name concord-risingwave --network host "$RISINGWAVE_IMAGE" single_node
           for i in $(seq 1 120); do
@@ -149,7 +228,7 @@ jobs:
           echo "RisingWave not up after 120 s"; exit 1
 
       - name: Materialize
-        if: matrix.suite == 'ivm'
+        if: matrix.suite == 'materialize'
         run: |
           docker run -d --name concord-materialize --network host "$MATERIALIZE_IMAGE"
           for i in $(seq 1 120); do
@@ -159,7 +238,7 @@ jobs:
           echo "Materialize not up after 120 s"; exit 1
 
       - name: Feldera
-        if: matrix.suite == 'ivm'
+        if: matrix.suite == 'feldera'
         run: |
           docker run -d --name concord-feldera --network host "$FELDERA_IMAGE"
           for i in $(seq 1 120); do
@@ -169,7 +248,7 @@ jobs:
           echo "Feldera not up after 120 s"; exit 1
 
       - name: Flink and PostgreSQL
-        if: matrix.suite == 'ivm'
+        if: matrix.suite == 'flink'
         run: |
           concord/doc/ivm/flink-jars.sh "$PWD/flink-lib"
           mounts=$(for jar in "$PWD"/flink-lib/*.jar; do echo "-v $jar:/opt/flink/lib/$(basename "$jar"):ro"; done)
@@ -195,9 +274,12 @@ jobs:
       - name: e2e tests (coraine from its image)
         run: |
           docker pull -q "$CORAINE_IMAGE"
-          if [ "${{ matrix.suite }}" = ivm ]; then select="--tags ivm"; else select="--skip-tags ivm"; fi
+          if [ "${{ matrix.suite }}" = core ]; then select="--skip-tags ivm"; else select="--match e2e_ivm_${{ matrix.suite }}"; fi
           if [ "${{ matrix.valgrind }}" = true ]; then vt=--vt; else vt=""; fi
-          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest $select $vt
+          cd concord
+          corTest --dryrun $select | tee /tmp/selection
+          grep -q "Found [1-9]" /tmp/selection || { echo "no test selected by: $select"; exit 1; }
+          PATH="$PWD/.github/scripts:$PATH" corTest $select $vt
 
       - name: The tests' files, on failure
         if: failure()
