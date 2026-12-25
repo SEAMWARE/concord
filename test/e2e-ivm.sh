@@ -1,16 +1,19 @@
 #!/bin/bash
 #
-# FILE            e2e-ivm.sh - concord's Kafka topic into an IVM engine (RisingWave): views kept up to date incrementally
+# FILE            e2e-ivm.sh - concord's Kafka topic into an IVM engine (RisingWave, Materialize): views kept up to date incrementally
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
 #
-# Needs a Kafka on localhost:9092 in the docker container KAFKA_CONTAINER (default concord-kafka), and a RisingWave
-# (RISINGWAVE_HOST, default localhost; RISINGWAVE_PORT, 4566) that reaches that Kafka as localhost:9092:
-#   docker run -d --name concord-risingwave --network host risingwavelabs/risingwave:v3.1.2 single_node
+# Needs a Kafka on localhost:9092 in the docker container KAFKA_CONTAINER (default concord-kafka), and the engine,
+# reaching that Kafka as localhost:9092:
+#   risingwave    RISINGWAVE_HOST (default localhost), RISINGWAVE_PORT (4566)
+#                   docker run -d --name concord-risingwave --network host risingwavelabs/risingwave:v3.1.2 single_node
+#   materialize   MATERIALIZE_HOST (default localhost), MATERIALIZE_PORT (6875)
+#                   docker run -d --name concord-materialize --network host materialize/materialized:v26.56.0
 #
-# A coraine that keeps the history (the gap is filled), concord into the kafka sink, and in a RisingWave database of
-# its own the views of doc/ivm/risingwave.sql - the file as the documentation gives it:
+# A coraine that keeps the history (the gap is filled), concord into the kafka sink, and in a database of its own in
+# the engine the views of doc/ivm/<engine>.sql - the file as the documentation gives it:
 #
 #   1  entities created and updated, an attribute instance with a datasetId, an attribute deleted, an entity deleted:
 #      concord_now - each attribute instance's value now - equal to the broker's entities
@@ -22,7 +25,7 @@
 #      is unchanged
 #   4  concord_numbers_now: the temperatures' count and average, as the broker's entities give them
 #
-#   test/e2e-ivm.sh <workDir>      (default: a new directory under /tmp)
+#   test/e2e-ivm.sh [<workDir> [risingwave|materialize]]      (default: a new directory under /tmp; risingwave)
 #
 # Ports: BROKER_PORT (1036), CONCORD_PORT_E2E (8668).
 #
@@ -33,8 +36,12 @@ work=${1:-$(mktemp -d)}
 brokerPort=${BROKER_PORT:-1036}
 concordPort=${CONCORD_PORT_E2E:-8668}
 kc=${KAFKA_CONTAINER:-concord-kafka}
-rwHost=${RISINGWAVE_HOST:-localhost}
-rwPort=${RISINGWAVE_PORT:-4566}
+engine=${2:-risingwave}
+case $engine in
+  risingwave)  dbHost=${RISINGWAVE_HOST:-localhost};  dbPort=${RISINGWAVE_PORT:-4566};  dbUser=root;        adminDb=dev; dropCascade="";         pgOptions="";;
+  materialize) dbHost=${MATERIALIZE_HOST:-localhost}; dbPort=${MATERIALIZE_PORT:-6875}; dbUser=materialize; adminDb=materialize; dropCascade=" CASCADE"; pgOptions="-c welcome_message=off";;
+  *)           echo "FAILED  no such engine: $engine"; exit 1;;
+esac
 topic=concord.ivm.$$
 db=concord_ivm_$$
 url=http://localhost:$brokerPort/ngsi-ld/v1
@@ -50,20 +57,25 @@ failed() { echo "FAILED  $1"; failures=$((failures + 1)); }
 check()  { if [ "$2" = "$3" ]; then ok "$1"; else failed "$1 (got '$2', expected '$3')"; fi; }
 req()    { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$url$2" -H 'Content-Type: application/json' ${3:+--data-binary "$3"}; }
 temp()   { req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
-rw()     { psql -h "$rwHost" -p "$rwPort" -U root -d "$1" -v ON_ERROR_STOP=1 -tA "${@:2}"; }
-sql()    { rw $db -c "$1"; }
+ivm()    { PGOPTIONS="$pgOptions" psql -h "$dbHost" -p "$dbPort" -U $dbUser -d "$1" -v ON_ERROR_STOP=1 -tA "${@:2}"; }
+sql()    { ivm $db -c "$1"; }
 
 #
-# now - concord_now, one line an attribute instance: entity|attr|datasetId|value (a Relationship: its object), sorted
+# now - concord_now, one line an attribute instance: entity|attr|datasetId|value (a Relationship: its object), sorted;
+# the value as JSON with sorted keys (each engine renders a JSONB its own way)
 #
 now()
 {
   sql "SELECT \"entityId\" || '|' || \"attr\" || '|' || COALESCE(\"datasetId\", '') || '|' || COALESCE(\"value\"::VARCHAR, \"object\"::VARCHAR, '')
-       FROM concord_now" | sort
+       FROM concord_now" | python3 -I -c '
+import json, sys
+for line in sys.stdin.read().splitlines():
+    f = line.split("|", 3)
+    print("|".join(f[:3] + [json.dumps(json.loads(f[3]), sort_keys=True)]))' | sort
 }
 
 #
-# broker - the broker's entities, as now() gives concord_now (JSON as RisingWave renders a JSONB: sorted keys, ", ", ": ")
+# broker - the broker's entities, as now() gives concord_now
 #
 broker()
 {
@@ -138,16 +150,16 @@ cleanup()
 {
   [ -n "$concordPid" ] && concordStop
   [ -n "$brokerPid" ] && { kill $brokerPid 2>/dev/null; wait $brokerPid 2>/dev/null; }
-  rw dev -c "DROP DATABASE IF EXISTS $db" > /dev/null 2>&1
+  ivm $adminDb -c "DROP DATABASE IF EXISTS $db$dropCascade" > /dev/null 2>&1
   \rm -rf "$brokerDb"
 }
 trap cleanup EXIT
 
 docker exec $kc /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic $topic > /dev/null \
-  || { echo "FAILED  no topic $topic"; exit 1; }      # RisingWave's source needs it (concord's first record would make it)
-rw dev -c "CREATE DATABASE $db" > /dev/null || { echo "FAILED  no RisingWave at $rwHost:$rwPort"; exit 1; }
-rw $db -v topic=$topic -v kafka=localhost:9092 -f "$here/doc/ivm/risingwave.sql" > "$work/risingwave.out" 2>&1 \
-  || { cat "$work/risingwave.out"; echo "FAILED  doc/ivm/risingwave.sql"; exit 1; }
+  || { echo "FAILED  no topic $topic"; exit 1; }      # the engine's source needs it (concord's first record would make it)
+ivm $adminDb -c "CREATE DATABASE $db" > /dev/null || { echo "FAILED  no $engine at $dbHost:$dbPort"; exit 1; }
+ivm $db -v topic=$topic -v kafka=localhost:9092 -f "$here/doc/ivm/$engine.sql" > "$work/$engine.out" 2>&1 \
+  || { cat "$work/$engine.out"; echo "FAILED  doc/ivm/$engine.sql"; exit 1; }
 
 #
 # The broker runs from a copy named coraine-e2e: a "killall coraine" does not reach it (CI: the image's wrapper)
@@ -173,7 +185,7 @@ check "1 concord_now is the broker's entities" "$(converged 1)" equal
 sleep 3                    # M3's only change in the gap's time (and its margin) will be its deletion
 check "1 M2 gone, M1's status gone" "$(command grep -c 'Machine:M2\|status' "$work/now.1")" 0
 check "1 a deletion's change time is its deletedAt, not the modifiedAt it has (its value's before)" \
-  "$(sql "SELECT count(*) FILTER (WHERE \"modifiedAt\" IS NOT NULL) || ' ' || count(*) FILTER (WHERE \"changedAt\" <> \"deletedAt\") FROM concord_changes WHERE \"op\" = 'deleted'")" "2 0"
+  "$(sql "SELECT count(*) FILTER (WHERE \"modifiedAt\" IS NOT NULL)::VARCHAR || ' ' || count(*) FILTER (WHERE \"changedAt\" <> \"deletedAt\")::VARCHAR FROM concord_changes WHERE \"op\" = 'deleted'")" "2 0"
 
 #
 # 2 - a gap, filled; its records after newer ones
@@ -185,18 +197,23 @@ check "2 M4 created in the gap" "$(req POST /entities '{"id":"urn:ngsi-ld:Machin
 concordStart
 
 #
-# The change that closes the gap: an update a second until one is in concord_changes (the first notifications after
-# the start may still fail - the broker's cool-down); then the fill
+# The change that closes the gap: an update, then up to 10 s for it (or an earlier one) in concord_changes; none - the
+# notification failed (the broker's cool-down after the start) - the next update. No update after the one that closed
+# the gap: the fill's records are then the last of M1's temperature on the topic, older than the update. last: the
+# last update made - M1's temperature now
 #
-closing=none
-for v in $(seq 200 230); do
-  temp $v; sleep 1
-  [ "$(sql "SELECT count(*) FROM concord_changes WHERE \"attr\" = 'temperature' AND \"value\" = '$v'::JSONB")" != 0 ] && { closing=$v; break; }
+closed=no
+values=""
+for last in $(seq 200 215); do
+  temp $last
+  values="$values${values:+,}'$last'::JSONB"
+  [ "$(sqlUntil 10 "SELECT count(*) > 0 FROM concord_changes WHERE \"attr\" = 'temperature' AND \"value\" IN ($values)" t)" = t ] &&
+    { closed=yes; break; }
 done
-check "2 the gap closed by an update" "$([ $closing != none ] && echo yes)" yes
+check "2 the gap closed by an update" $closed yes
 check "2 the gap filled" "$(sqlUntil 60 "SELECT count(*) FROM concord_gaps WHERE \"filled\"" 1)" 1
 check "2 concord_now is the broker's entities" "$(converged 2)" equal
-check "2 M1's temperature now: the closing update's" "$(command grep 'Machine:M1|temperature' "$work/now.2" | cut -d'|' -f4)" "$closing"
+check "2 M1's temperature now: the last update's" "$(command grep 'Machine:M1|temperature' "$work/now.2" | cut -d'|' -f4)" "$last"
 
 docker exec $kc /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic $topic --from-beginning \
   --timeout-ms 5000 2>/dev/null | command grep '^{' > "$work/messages"
@@ -205,9 +222,14 @@ import json, sys
 recs = [json.loads(l) for l in open(sys.argv[1])]
 t = [r for r in recs if r.get("entityId") == "urn:ngsi-ld:Machine:M1" and r.get("attr") == "temperature"]
 print(sorted({r["value"] for i, r in enumerate(t) if any(p["modifiedAt"] > r["modifiedAt"] for p in t[:i])}))' "$work/messages")" "[101, 102, 103]"
+check "2 on the topic, M1's temperature's last record is not its newest change (a view by arrival would be wrong)" "$(python3 -I -c '
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1])]
+t = [r for r in recs if r.get("entityId") == "urn:ngsi-ld:Machine:M1" and r.get("attr") == "temperature"]
+print(t[-1]["value"], max(t, key=lambda r: r["modifiedAt"])["value"])' "$work/messages")" "103 $last"
 
-check "2 each change of M1's temperature once (20, 21, 101-103, the updates from 200 to $closing)" \
-  "$(sql "SELECT count(*) FROM concord_changes WHERE \"attr\" = 'temperature' AND \"entityId\" = 'urn:ngsi-ld:Machine:M1'")" "$((5 + closing - 199))"
+check "2 each change of M1's temperature once (20, 21, 101-103, the updates from 200 to $last)" \
+  "$(sql "SELECT count(*) FROM concord_changes WHERE \"attr\" = 'temperature' AND \"entityId\" = 'urn:ngsi-ld:Machine:M1'")" "$((5 + last - 199))"
 check "2 the changes of the hour: each change once, the late ones too" \
   "$(sql "SELECT sum(\"changes\") FROM concord_changes_hourly")" "$(sql "SELECT count(*) FROM concord_changes WHERE \"attr\" IS NOT NULL")"
 
@@ -230,7 +252,7 @@ import sys
 v = [float(l.split("|")[3]) for l in open(sys.argv[1]) if "|temperature|" in l]
 n, avg = sys.argv[2].split()
 print(int(n) == len(v) and abs(float(avg) - sum(v) / len(v)) < 1e-9, len(v))' "$work/broker.3" \
-  "$(sql "SELECT \"instances\" || ' ' || \"avg\" FROM concord_numbers_now WHERE \"attr\" = 'temperature'")")" "True 2"
+  "$(sql "SELECT \"instances\"::VARCHAR || ' ' || \"avg\"::VARCHAR FROM concord_numbers_now WHERE \"attr\" = 'temperature'")")" "True 2"
 
 echo
-[ $failures = 0 ] && echo "e2e-ivm: all passed (files in $work)" || { echo "e2e-ivm: $failures FAILED (files in $work)"; exit 1; }
+[ $failures = 0 ] && echo "e2e-ivm ($engine): all passed (files in $work)" || { echo "e2e-ivm ($engine): $failures FAILED (files in $work)"; exit 1; }
