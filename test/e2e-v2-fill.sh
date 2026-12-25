@@ -85,7 +85,7 @@ echo '[{"entities": [{"type": "Room"}]}, {"ngsi": "v2", "entities": [{"idPattern
 brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"      # out of reach of a "killall coraine"
 "$brokerBin" -p $brokerPort --database corDB --troe corDB --dbDir "$brokerDb" --apiPlugins ngsiv2 > "$work/coraine.out" 2>&1 &
 brokerPid=$!
-for i in $(seq 1 100); do curl -s -o /dev/null "$V/entities" -H 'Fiware-Service: acme' && break; sleep 0.1; done
+"$here/test/httpWait" "$V/entities" -H 'Fiware-Service: acme' || echo "FAILED  the broker at $V not answering"
 
 if command grep -q "API plugin 'ngsiv2'.*not found" "$work/coraine.out"; then
   echo "        (skipped: this coraine has no ngsiv2 API plugin)"

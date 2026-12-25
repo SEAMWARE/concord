@@ -76,7 +76,7 @@ else
 fi
 
 B=http://localhost:$brokerPort/v2
-for i in $(seq 1 300); do curl -s -o /dev/null "${H[@]}" "$B/entities" && break; sleep 0.1; done
+"$here/test/httpWait" "$B/entities" "${H[@]}" || echo "FAILED  the broker at $B not answering"
 
 #
 # A coraine without its ngsiv2 API plugin (its release image up to 0.11.1): not a failure of concord - exit 77, skipped
