@@ -1,5 +1,5 @@
 #
-# FILE            e2e_ivm.test - test/e2e-ivm.sh, as one test: its FAILED lines, if any, and its exit code
+# FILE            e2e_ivm_risingwave.test - test/e2e-ivm.sh risingwave, as one test: its FAILED lines, if any, and its exit code
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -16,9 +16,9 @@ e2e ivm
 # test/e2e-ivm.sh starts its own broker and concord
 
 --RUN--
-e2eRun ivm
+e2eRun ivm risingwave
 
 --EXPECT--
-e2e-ivm: exit code 0
+e2e-ivm (risingwave): exit code 0
 --TEARDOWN--
 # test/e2e-ivm.sh stops what it started

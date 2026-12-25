@@ -13,9 +13,9 @@ concord does not maintain views itself. The pieces:
 | the broker | the entities, and their notifications to concord | any NGSI-LD or NGSIv2 broker ([Brokers](brokers.md)); coraine also fills gaps |
 | concord | the notifications as records, gaps filled | `--sinks kafka` |
 | Kafka | the records, kept in order of arrival | a topic (`--kafkaTopic`) |
-| the IVM engine | reads the topic, keeps the views | [RisingWave](#risingwave) (tested); [others](#other-engines) |
-| the views | the SQL of what is wanted | [`ivm/risingwave.sql`](ivm/risingwave.sql): the base views, and two examples |
-| what reads the views | dashboards, applications, reports | through the engine's SQL interface (RisingWave: the PostgreSQL protocol) |
+| the IVM engine | reads the topic, keeps the views | [RisingWave](#risingwave), [Materialize](#materialize) (tested); [others](#other-engines) |
+| the views | the SQL of what is wanted | [`ivm/risingwave.sql`](ivm/risingwave.sql), [`ivm/materialize.sql`](ivm/materialize.sql): the base views, and two examples |
+| what reads the views | dashboards, applications, reports | through the engine's SQL interface (both: the PostgreSQL protocol) |
 
 ## What the records give a view
 
@@ -92,7 +92,39 @@ per attribute instance. Both are kept in RisingWave's own storage and grow with 
 instance with a datasetId, a gap filled whose records arrive after a newer change, a record put on the topic twice -
 and `concord_now` must equal the broker's entities after each.
 
+## Materialize
+
+Tested with Materialize v26.56.0 (2026-12-25), its one-container image:
+
+```bash
+docker run -d --name materialize --network host materialize/materialized:v26.56.0
+psql -h localhost -p 6875 -d materialize -U materialize -v topic=concord.records -v kafka=localhost:9092 -f doc/ivm/materialize.sql
+```
+
+`kafka` is the bootstrap servers as Materialize reaches them, without TLS or SASL (`SECURITY PROTOCOL = 'PLAINTEXT'`
+in the file's connection: change it for a Kafka that needs them). The topic must exist when the source is made, as
+for RisingWave.
+
+[`ivm/materialize.sql`](ivm/materialize.sql) makes the same views as RisingWave's file, with the same columns:
+
+| | |
+|---|---|
+| `concord_kafka` | the connection to Kafka |
+| `concord_source` | the source: the topic as it comes, one JSONB column (`data`) a record |
+| `concord_records` | a view (not kept) of the source: the topic as concord writes it, in columns |
+| `concord_changes`, `concord_entity_deletions`, `concord_now`, `concord_gaps` | as RisingWave's |
+| `concord_numbers_now`, `concord_changes_hourly` | the two examples, as RisingWave's |
+
+Where the SQL differs: a JSON source gives Materialize one JSONB column, which `concord_records` takes apart; the
+newest record of a group is `DISTINCT ON`, which Materialize keeps incrementally; the hour is `date_trunc('hour', ...)`.
+
+What Materialize keeps: each materialized view in its storage, `concord_changes` the history without duplicates,
+`concord_now` a row per attribute instance. A view read often, with a low latency, gets an index too (`CREATE INDEX
+ON concord_now ("entityId")`): the index is kept in memory.
+
+[`test/e2e-ivm.sh`](testing.md) runs it as RisingWave's.
+
 ## Other engines
 
-Materialize, Flink SQL and Feldera read Kafka JSON topics too; their recipes, tested as RisingWave's is, are on the
-[roadmap](roadmap.md). What [a view does](#what-a-view-does-with-them) holds for each.
+Flink SQL and Feldera read Kafka JSON topics too; their recipes, tested as RisingWave's and Materialize's are, are on
+the [roadmap](roadmap.md). What [a view does](#what-a-view-does-with-them) holds for each.
