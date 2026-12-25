@@ -10,11 +10,12 @@ wait that doubles from 1 s to 30 s. A sink added later starts with the oldest no
 | sink | writes | durable when | a retried batch |
 |---|---|---|---|
 | [`kafka`](#kafka) | a message per record | every message acknowledged by all in-sync replicas | may leave a message twice (same key) |
-| [`parquet`](#parquet) | a Parquet file per batch and day | the file written, fsync'd, renamed, its directory fsync'd | replaces its own file: no row twice |
+| [`parquet`](#parquet) | a Parquet file per batch and day | the file written, fsync'd, renamed, its directory fsync'd | replaces its own file: no row added |
 | [`jsonl`](#jsonl) | a JSON line per record, appended to one file | written and fdatasync'd | a partly written batch is written again: those lines twice (same key) |
 
 Whatever the sink, a record's [`key`](records.md#members) is the same every time it is written: a reader that needs
-each change exactly once removes duplicates by it.
+each change exactly once removes duplicates by it. The other [duplicates](guarantees.md#duplicates) - after a gap or
+a restart - come in batches of their own, in every sink.
 
 ## kafka
 
@@ -48,7 +49,8 @@ A batch is written as one Parquet file (zstd) per day it covers - the day of `re
 
 A file is written under a temporary name (`.part-*.parquet.tmp`), fsync'd, renamed, and its directory fsync'd. A
 batch that comes again starts with the same record, so its file has the same name and replaces the one of the failed
-attempt: no row is in two files.
+attempt, or the one written before a crash (a sink saves its cursor before it writes its next batch: at most that one
+batch is written again). A retry adds no row.
 
 The columns are the [record](records.md)'s members, with the value in typed columns:
 

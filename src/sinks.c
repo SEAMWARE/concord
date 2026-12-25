@@ -276,8 +276,18 @@ static void* deliver(void* argP)
       __atomic_store_n(&sinkP->cursor, end, __ATOMIC_RELAXED);
       __atomic_store_n(&sinkP->failures, 0, __ATOMIC_RELAXED);
       __atomic_store_n(&sinkP->lastWriteAt, nowNs(), __ATOMIC_RELAXED);
-      if (journalCursorSave(sinkP->name, end) != 0)
-        COR_W("sink %s: the cursor could not be saved - after a restart the records since the last saved one come again", sinkP->name);
+
+      //
+      // Saved before the next batch is written: after a crash, only the batch the saved cursor starts is written again.
+      // It starts with the same record, so the parquet sink's file of it has the same name and is replaced. Two batches
+      // written again would be one batch now, cut elsewhere: rows twice.
+      //
+      for (int wait = 1000; (journalCursorSave(sinkP->name, end) != 0) && (concord.stopping == false); wait = (wait * 2 > 30000) ? 30000 : wait * 2)
+      {
+        COR_W("sink %s: the cursor could not be saved - no batch is written until it is; again in %d ms", sinkP->name, wait);
+        for (int waited = 0; (waited < wait) && (concord.stopping == false); waited += 100)
+          usleep(100 * 1000);
+      }
 
       trim();
       backoff = 1000;
