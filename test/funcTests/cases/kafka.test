@@ -1,0 +1,114 @@
+#
+# FILE            kafka.test - the kafka sink, and Kafka down for a while
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Needs a Kafka on localhost:9092 in the docker container KAFKA_CONTAINER (default concord-kafka):
+#   docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
+# A record's message may come twice - a write that timed out is made again, and Kafka may still have taken the first:
+# at least once, the same key. So the records are counted by their keys, the messages are not. In 03 Kafka is stopped
+# (docker stop), not paused: a paused Kafka keeps a request already sent and writes it when it goes on, though
+# librdkafka gave it up - the records would come without concord writing anything again. librdkafka gives a message up
+# after 3 s here (message.timeout.ms; its default, 300 s, would send it itself once Kafka is back): the records of 03
+# reach Kafka only if concord writes the failed batch again.
+#
+# REQUIRE_FEATURE: kafka
+#
+--NAME--
+the kafka sink: messages keyed by entity; Kafka gone past the flush timeout - the batch written again, none lost
+
+--TAGS--
+kafka
+
+--INIT--
+brokerStart
+topic=concord.test.kafka.$(date +%s%N)
+concordStart kafka 18668 --sinks kafka --kafkaTopic $topic --kafkaFlushTimeout 5 --kafkaConfig message.timeout.ms=3000
+echo $topic > /tmp/concordTest/kafka/topic
+
+--RUN--
+#
+# 01. An entity created - four records, the messages keyed by the entity id
+# 02. Its temperature updated - one record more
+# 03. Kafka stopped while three updates come, longer than --kafkaFlushTimeout and message.timeout.ms; started again -
+#     the failed batch written again: the three records, none lost
+#
+topic=$(cat /tmp/concordTest/kafka/topic)
+E=urn:ngsi-ld:Machine:M1
+records()       # the records on the topic, counted by their keys
+{
+  kafkaConsume $topic | command grep -o '"key":"[0-9a-f]*"' | sort -u | wc -l
+}
+recordsUntil()  # recordsUntil <n> - a new topic, a new consumer: seconds before the first message shows
+{
+  local i n=0
+  for i in $(seq 1 30); do n=$(records); [ "$n" -ge "$1" ] && break; sleep 1; done
+  echo "records: $n"
+}
+temp() { req PATCH /entities/$E/attrs '{"temperature":{"type":"Property","value":'$1'}}'; }
+
+echo "01. An entity created - four records, the messages keyed by the entity id"
+echo "==========================================================================="
+req POST /entities '{"id":"'$E'","type":"Machine","temperature":{"type":"Property","value":20},"status":{"type":"Property","value":"running"},
+  "location":{"type":"GeoProperty","value":{"type":"Point","coordinates":[2.1,41.4]}},"line":{"type":"Relationship","object":"urn:ngsi-ld:Line:L1"}}'
+recordsUntil 4
+echo "message keys: $(kafkaConsume $topic | cut -f1 | sort -u)"
+echo
+echo
+
+
+echo "02. Its temperature updated - one record more"
+echo "============================================="
+temp 21
+recordsUntil 5
+echo
+echo
+
+
+echo "03. Kafka stopped while three updates come, past --kafkaFlushTimeout; started again - written again, none lost"
+echo "================================================================================================================"
+docker stop ${KAFKA_CONTAINER:-concord-kafka} > /dev/null
+temp 22; temp 23; temp 24
+sleep 8                         # past message.timeout.ms (3 s) and --kafkaFlushTimeout (5 s): the batch failed
+docker start ${KAFKA_CONTAINER:-concord-kafka} > /dev/null
+for i in $(seq 1 60); do        # until Kafka answers again
+  docker exec ${KAFKA_CONTAINER:-concord-kafka} /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break
+  sleep 1
+done
+recordsUntil 8
+echo "the values: $(kafkaConsume $topic | command grep -o '"attr":"temperature".*"value":2[234][,}]' | command grep -o '"value":2[234]' | sort -u | tr '\n' ' ')"
+echo "the failed write logged: $(command grep -c -m1 'record(s) was not written' /tmp/concordTest/kafka/concord.log)"
+echo
+echo
+
+
+--EXPECT--
+01. An entity created - four records, the messages keyed by the entity id
+===========================================================================
+201
+records: 4
+message keys: urn:ngsi-ld:Machine:M1
+
+
+02. Its temperature updated - one record more
+=============================================
+204
+records: 5
+
+
+03. Kafka stopped while three updates come, past --kafkaFlushTimeout; started again - written again, none lost
+================================================================================================================
+204
+204
+204
+records: 8
+the values: "value":22 "value":23 "value":24 
+the failed write logged: 1
+
+
+--TEARDOWN--
+docker start ${KAFKA_CONTAINER:-concord-kafka} > /dev/null 2>&1      # stopped by a run that failed in 03
+concordStop kafka
+brokerStop
+docker exec ${KAFKA_CONTAINER:-concord-kafka} /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic "$(cat /tmp/concordTest/kafka/topic)" > /dev/null 2>&1 || true

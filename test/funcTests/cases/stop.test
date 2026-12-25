@@ -1,0 +1,105 @@
+#
+# FILE            stop.test - a stop in the middle of notifications
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Four clients post notifications to concord (as a broker would) while it gets SIGTERM; no broker (concord starts
+# without one, and nothing here needs it). Each journal write is held 300 ms (--testJournalDelay), so the stop always
+# finds notifications on their way into the journal. A notification concord kept must have had its 200 sent - one
+# kept but left without an answer is counted failed by the broker, though concord has it. Notifications answered 503
+# (concord stopping), and connections still waiting to be accepted when the listener closes (reset by the kernel:
+# never read), are not in the history - the broker counts them failed, the restart's gap covers them.
+#
+--NAME--
+a stop in the middle of notifications: kept means answered 200, and every 200 kept; one concord per journal
+
+--TAGS--
+stop
+
+--INIT--
+concordStart stop 18668 --brokerUrl http://localhost:1 --testJournalDelay 300
+
+--RUN--
+#
+# 01. Four clients post notifications, each journal write held 300 ms; SIGTERM in the middle of them
+# 02. Restarted on its journal: nothing in the history without its 200, every 200 in it
+# 03. A second concord on the same journal - it does not start, says why, and the first goes on
+#
+dir=/tmp/concordTest/stop
+client()     # client <n>: notifications until concord is gone; "<entity id> <status> <curl's exit code>" a line
+{
+  local i=0 code rc
+  while :; do
+    i=$((i + 1))
+    code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST http://localhost:18668/notify/broker -H 'Content-Type: application/json' \
+           -d '{"id":"urn:x:n","type":"Notification","subscriptionId":"urn:x:s","notifiedAt":"2026-12-21T00:00:00Z","data":[{"id":"urn:ngsi-ld:T:c'$1-$i'","type":"T",
+                "p":{"type":"Property","value":'$i',"modifiedAt":"2026-12-21T00:00:00.'$(printf %06d $i)'Z"}}]}')
+    rc=$?
+    [ $rc = 7 ] && break          # could not connect: concord is gone, the notification never reached it
+    echo "urn:ngsi-ld:T:c$1-$i $code $rc"
+  done > "$dir/client$1"
+}
+
+echo "01. Four clients post notifications, each journal write held 300 ms; SIGTERM in the middle of them"
+echo "=================================================================================================="
+for c in 1 2 3 4; do client $c & done
+sleep 1.5                       # the clients under way: the stop lands while notifications are on their way into the journal
+concordStop stop
+wait
+cat "$dir"/client? > "$dir/answers"
+echo "notifications: $(wc -l < "$dir/answers") - answered 200: $(command grep -c ' 200 0$' "$dir/answers"), 503: $(command grep -c ' 503 0$' "$dir/answers"), no answer: $(command grep -v -c ' 200 0$\| 503 0$' "$dir/answers")"
+echo
+echo
+
+
+echo "02. Restarted on its journal: nothing in the history without its 200, every 200 in it"
+echo "======================================================================================"
+concordRestart stop 18668 --brokerUrl http://localhost:1
+caughtUp 18668
+command grep -o '"entityId":"[^"]*"' "$dir/records.jsonl" | cut -d'"' -f4 | sort -u > "$dir/history"
+echo "in the history without a 200: $(comm -12 <(command grep -v ' 200 0$' "$dir/answers" | cut -d' ' -f1 | sort) "$dir/history" | wc -l)"
+echo "answered 200, not in the history: $(comm -23 <(command grep ' 200 0$' "$dir/answers" | cut -d' ' -f1 | sort) "$dir/history" | wc -l)"
+echo
+echo
+
+
+echo "03. A second concord on the same journal - it does not start, says why, and the first goes on"
+echo "=============================================================================================="
+mkdir -p "$dir/second"
+"$REPO_ROOT/test/concordRun" --brokerUrl http://localhost:1 --port 18669 --journalDir "$dir/journal" --sinks jsonl --pluginDir "$REPO_ROOT/sinks" \
+  --jsonlFile "$dir/second/records.jsonl" --logDir "$dir/second" > "$dir/second/concord.out" 2>&1 &
+second=$!
+for i in $(seq 1 1200); do      # until it exits, or answers (it started) - under valgrind a start takes seconds
+  kill -0 $second 2> /dev/null || break
+  curl -s -o /dev/null http://localhost:18669/health && break
+  sleep 0.1
+done
+if kill -0 $second 2> /dev/null; then echo "the second: running"; kill -TERM $second; wait $second; else echo "the second: exited"; fi
+command grep -o 'in use by another concord' "$dir/second/concord.log"
+echo "the first: $(curl -s -o /dev/null -w '%{http_code}' http://localhost:18668/health)"
+echo
+echo
+
+
+--EXPECT--
+01. Four clients post notifications, each journal write held 300 ms; SIGTERM in the middle of them
+==================================================================================================
+notifications: REGEX(\d+) - answered 200: REGEX([1-9]\d*), 503: REGEX([1-9]\d*), no answer: REGEX(\d+)
+
+
+02. Restarted on its journal: nothing in the history without its 200, every 200 in it
+======================================================================================
+in the history without a 200: 0
+answered 200, not in the history: 0
+
+
+03. A second concord on the same journal - it does not start, says why, and the first goes on
+==============================================================================================
+the second: exited
+in use by another concord
+the first: 200
+
+
+--TEARDOWN--
+concordStop stop
