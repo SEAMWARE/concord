@@ -1,6 +1,7 @@
 #
 # CI - every pull request and every push to main: the build (release, C17), the docs, the checks of the generated
-# and the hand-kept files, the image, and the e2e tests against coraine's image (corTest), plain and with concord under valgrind
+# and the hand-kept files, the image, and the e2e tests against coraine's image (corTest), plain and with concord under
+# valgrind, the IVM tests apart from the others - jobs that run side by side
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -30,19 +31,61 @@ env:
   COR_LIBS_LIST: corBase corLog corAlloc corArgs corTree corJson corHttp corRest
 
 jobs:
-  build-and-test:
-    name: build and e2e tests
+  #
+  # The build (release and C17) and the checks of the generated and the hand-kept files
+  #
+  checks:
+    name: build and checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           path: concord
 
-      - name: Packages
+      #
+      # The packages, from the cache when the runner image and the list are those of an earlier run: the Ubuntu mirror
+      # is now and then slow (10-14 min for this step instead of ~20 s, 3 jobs in 44 up to 2026-12-25). A hit installs
+      # the cached .debs with dpkg, without the mirror; a miss installs from the mirror, and the .debs it fetched become
+      # the cache (actions/cache: a pull request's cache is its own; main's serves every branch)
+      #
+      - name: The package list and its cache key
+        id: packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev postgresql-client valgrind
+          list="libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev "
+          list=$(echo $list)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "key=apt-$ImageOS-$ImageVersion-$(echo "$list" | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: The packages' cache
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
+
+      - name: Packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          LIST: ${{ steps.packages.outputs.list }}
+        run: |
+          if [ "${{ steps.apt-cache.outputs.cache-hit }}" = true ] && sudo dpkg -i ~/apt-debs/*.deb; then
+            echo "installed from the cache: $(ls ~/apt-debs/*.deb | wc -l) .debs"
+          else
+            sudo apt-get update
+            mkdir -p ~/apt-debs/partial
+            sudo apt-get install -y -f --no-install-recommends -o Dir::Cache::Archives="$HOME/apt-debs" $LIST
+            sudo chown -R "$USER" ~/apt-debs && rm -rf ~/apt-debs/partial ~/apt-debs/lock
+            ls ~/apt-debs/*.deb > /dev/null || { echo "no .deb fetched"; exit 1; }
+          fi
+
+      - name: The packages' cache, saved
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
 
       - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
         run: |
@@ -79,39 +122,144 @@ jobs:
           pip install -r concord/doc/requirements.txt
           cd concord && mkdocs build --strict
 
-      - name: Kafka, for the kafka test
+  #
+  # The e2e tests against coraine's image (corTest), in jobs that run side by side: an IVM engine's test (with that
+  # engine alone) each, and the others (core, the tests not tagged ivm), each plain and with concord under valgrind
+  # (--vt: a definite or indirect leak, or a memory error, fails the test). A service that does not come up fails its
+  # step, and so does a selection without tests: a test would otherwise be left out of the run (corTestParams.sh) and
+  # the job pass without it.
+  #
+  e2e:
+    name: e2e ${{ matrix.suite }}${{ matrix.valgrind && ', valgrind' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, risingwave, materialize, feldera, flink]
+        valgrind: [false, true]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: concord
+
+      #
+      # The packages, from the cache when the runner image and the list are those of an earlier run: the Ubuntu mirror
+      # is now and then slow (10-14 min for this step instead of ~20 s, 3 jobs in 44 up to 2026-12-25). A hit installs
+      # the cached .debs with dpkg, without the mirror; a miss installs from the mirror, and the .debs it fetched become
+      # the cache (actions/cache: a pull request's cache is its own; main's serves every branch)
+      #
+      - name: The package list and its cache key
+        id: packages
+        run: |
+          list="libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev ${{ matrix.valgrind && 'valgrind' || '' }} ${{ contains('risingwave materialize flink', matrix.suite) && 'postgresql-client' || '' }}"
+          list=$(echo $list)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "key=apt-$ImageOS-$ImageVersion-$(echo "$list" | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: The packages' cache
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
+
+      - name: Packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          LIST: ${{ steps.packages.outputs.list }}
+        run: |
+          if [ "${{ steps.apt-cache.outputs.cache-hit }}" = true ] && sudo dpkg -i ~/apt-debs/*.deb; then
+            echo "installed from the cache: $(ls ~/apt-debs/*.deb | wc -l) .debs"
+          else
+            sudo apt-get update
+            mkdir -p ~/apt-debs/partial
+            sudo apt-get install -y -f --no-install-recommends -o Dir::Cache::Archives="$HOME/apt-debs" $LIST
+            sudo chown -R "$USER" ~/apt-debs && rm -rf ~/apt-debs/partial ~/apt-debs/lock
+            ls ~/apt-debs/*.deb > /dev/null || { echo "no .deb fetched"; exit 1; }
+          fi
+
+      - name: The packages' cache, saved
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.packages.outputs.key }}
+
+      - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
+        run: |
+          curl -fsSL -o /tmp/lib.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-shared-libs-linux-amd64.tar.gz"
+          curl -fsSL -o /tmp/cli.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"
+          mkdir -p /tmp/duckdb && tar -xzf /tmp/lib.tgz -C /tmp/duckdb && tar -xzf /tmp/cli.tgz -C /tmp/duckdb
+          sudo cp /tmp/duckdb/duckdb.h /usr/local/include/
+          sudo cp /tmp/duckdb/libduckdb.so /usr/local/lib/
+          sudo cp /tmp/duckdb/duckdb /usr/local/bin/
+          sudo ldconfig
+
+      - name: The cor-libs (main), beside concord
+        run: |
+          for lib in $COR_LIBS_LIST; do
+            git clone --depth 1 "https://github.com/SEAMWARE-cor/$lib.git"
+            echo "$lib $(git -C $lib rev-parse --short HEAD)"
+            make -C $lib -j"$(nproc)" all
+          done
+
+      - name: Build
+        run: make -C concord -j"$(nproc)"
+
+      - name: Kafka
         run: |
           docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
           for i in $(seq 1 60); do
-            docker exec concord-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break
+            docker exec concord-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "Kafka not up after 60 s"; exit 1
 
-      - name: RisingWave, for the IVM test
+      - name: RisingWave
+        if: matrix.suite == 'risingwave'
         run: |
           docker run -d --name concord-risingwave --network host "$RISINGWAVE_IMAGE" single_node
           for i in $(seq 1 120); do
-            psql -h localhost -p 4566 -U root -d dev -tAc "SELECT 1" > /dev/null 2>&1 && break
+            psql -h localhost -p 4566 -U root -d dev -tAc "SELECT 1" > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "RisingWave not up after 120 s"; exit 1
 
-      - name: Materialize, for the IVM test
+      - name: Materialize
+        if: matrix.suite == 'materialize'
         run: |
           docker run -d --name concord-materialize --network host "$MATERIALIZE_IMAGE"
           for i in $(seq 1 120); do
-            psql -h localhost -p 6875 -U materialize -d materialize -tAc "SELECT 1" > /dev/null 2>&1 && break
+            psql -h localhost -p 6875 -U materialize -d materialize -tAc "SELECT 1" > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "Materialize not up after 120 s"; exit 1
 
-      - name: Feldera, for the IVM test
+      - name: Feldera
+        if: matrix.suite == 'feldera'
         run: |
           docker run -d --name concord-feldera --network host "$FELDERA_IMAGE"
           for i in $(seq 1 120); do
-            curl -sf http://localhost:8080/healthz > /dev/null && break
+            curl -sf http://localhost:8080/healthz > /dev/null && exit 0
             sleep 1
           done
+          echo "Feldera not up after 120 s"; exit 1
 
-      - name: Flink and PostgreSQL, for the IVM test
+      #
+      # The jars from the cache when doc/ivm/flink-jars.sh is that of an earlier run: Maven Central does not always
+      # answer a runner (all six requests of one job refused, 2026-12-25)
+      #
+      - name: The Flink jars' cache
+        if: matrix.suite == 'flink'
+        uses: actions/cache@v4
+        with:
+          path: flink-lib
+          key: flink-lib-${{ hashFiles('concord/doc/ivm/flink-jars.sh') }}
+
+      - name: Flink and PostgreSQL
+        if: matrix.suite == 'flink'
         run: |
           concord/doc/ivm/flink-jars.sh "$PWD/flink-lib"
           mounts=$(for jar in "$PWD"/flink-lib/*.jar; do echo "-v $jar:/opt/flink/lib/$(basename "$jar"):ro"; done)
@@ -122,9 +270,10 @@ jobs:
           docker run -d --name concord-postgres --network host -e POSTGRES_PASSWORD=postgres "$POSTGRES_IMAGE" -c port=5433
           for i in $(seq 1 120); do
             curl -sf http://localhost:8081/overview | grep -q '"taskmanagers":1' &&
-              PGPASSWORD=postgres psql -h localhost -p 5433 -U postgres -d postgres -tAc "SELECT 1" > /dev/null 2>&1 && break
+              PGPASSWORD=postgres psql -h localhost -p 5433 -U postgres -d postgres -tAc "SELECT 1" > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "Flink or PostgreSQL not up after 120 s"; exit 1
 
       - name: corTest (main), and the corJson tool its helpers sort JSON with (corJson/bin, beside it)
         run: |
@@ -136,20 +285,18 @@ jobs:
       - name: e2e tests (coraine from its image)
         run: |
           docker pull -q "$CORAINE_IMAGE"
-          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest
-
-      #
-      # The same tests, concord under valgrind: a definite or indirect leak, or a memory error, fails the test
-      #
-      - name: e2e tests, concord under valgrind (corTest --vt)
-        run: |
-          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest --vt
+          if [ "${{ matrix.suite }}" = core ]; then select="--skip-tags ivm"; else select="--match e2e_ivm_${{ matrix.suite }}"; fi
+          if [ "${{ matrix.valgrind }}" = true ]; then vt=--vt; else vt=""; fi
+          cd concord
+          corTest --dryrun $select | tee /tmp/selection
+          grep -q "Found [1-9]" /tmp/selection || { echo "no test selected by: $select"; exit 1; }
+          PATH="$PWD/.github/scripts:$PATH" corTest $select $vt
 
       - name: The tests' files, on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e
+          name: e2e-${{ matrix.suite }}${{ matrix.valgrind && '-valgrind' || '' }}
           path: |
             /tmp/concordTest
             /tmp/corValgrind.*
