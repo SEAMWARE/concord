@@ -203,3 +203,42 @@ kafkaConsume()
   docker exec "${KAFKA_CONTAINER:-concord-kafka}" /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
     --topic "$1" --from-beginning --timeout-ms 4000 --formatter-property print.key=true 2> /dev/null | command grep "^urn:"
 }
+
+#
+# orionStart - Orion (ORION_IMAGE, default fiware/orion:4.5.0) and its mongo (mongo:8.2) in Docker, the containers
+# concord-e2e-orion and concord-e2e-mongo on the network concord-e2e; Orion on port 21036 (below the ephemeral range,
+# 32768-60999, where an outgoing connection may hold a port), until it answers. It reaches a concord on this machine
+# through host.docker.internal.
+#
+orionStart()
+{
+  orionStop
+  docker network create concord-e2e > /dev/null 2>&1
+  docker run -d --name concord-e2e-mongo --network concord-e2e mongo:8.2 > /dev/null || return 1
+  docker run -d --name concord-e2e-orion --network concord-e2e --add-host=host.docker.internal:host-gateway -p 21036:1026 \
+    "${ORION_IMAGE:-fiware/orion:4.5.0}" -dbURI mongodb://concord-e2e-mongo > /dev/null || { echo "orionStart: the Orion container did not start (port 21036 in use?)"; return 1; }
+  "$REPO_ROOT/test/httpWait" http://localhost:21036/version
+}
+
+#
+# orionStop - Orion's containers and network, if there
+#
+orionStop()
+{
+  docker rm -f concord-e2e-orion concord-e2e-mongo > /dev/null 2>&1
+  docker network rm concord-e2e > /dev/null 2>&1
+  return 0
+}
+
+#
+# lineWait <name> <pattern> - until a record of concord <name> matches <pattern> (grep -e; at most 60 s); says so if not
+#
+lineWait()
+{
+  local i
+  for i in $(seq 1 600); do
+    command grep -q -e "$2" "/tmp/concordTest/$1/records.jsonl" 2> /dev/null && return 0
+    sleep 0.1
+  done
+  echo "lineWait: no record of $1 matches $2 after 60 s"
+}

@@ -1,0 +1,107 @@
+#
+# FILE            v2.test - NGSIv2 subscriptions (--ngsi v2) against coraine
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# concord with --ngsi v2 --tenants acme: two subscriptions per selection (changes, deletions), the service path in
+# every record, and a v2 entity named by service path, type and id. The steps are test/funcTests/v2Steps.sh, shared
+# with the test against Orion; this --EXPECT-- is what coraine gives.
+#
+--NAME--
+NGSIv2 subscriptions (--ngsi v2), against coraine (its ngsiv2 API plugin)
+
+--TAGS--
+v2
+
+--INIT--
+brokerStart -db ramDB --apiPlugins ngsiv2
+concordStart v2 18668 --brokerUrl http://localhost:2036 --ngsi v2 --tenants acme --checkInterval 1
+
+--RUN--
+kind=coraine name=v2 broker=http://localhost:2036 notify=http://localhost:18668
+source "$REPO_ROOT/test/funcTests/v2Steps.sh"
+
+--EXPECT--
+01. A creation - a record per attribute, the service path in each; target, geometry, metadata
+================================================================================================
+201
+updated /plant1 Machine urn:ngsi-ld:Machine:M1 feeds Relationship object="urn:ngsi-ld:Machine:M2"
+updated /plant1 Machine urn:ngsi-ld:Machine:M1 loc geo:json value={"type":"Point","coordinates":[1,2]} geometry={"type":"Point","coordinates":[1,2]}
+updated /plant1 Machine urn:ngsi-ld:Machine:M1 temp Number value=20 subAttrs={"unit":{"type":"Text","value":"CEL"}}
+tenants:  3 "tenant":"acme"
+
+
+02. An update - only the attribute changed
+==========================================
+204
+updated /plant1 Machine urn:ngsi-ld:Machine:M1 temp Number value=21 subAttrs={"unit":{"type":"Text","value":"CEL"}}
+
+
+03. The same id and type in another service path - its own records, its own key
+================================================================================
+(not run: coraine keeps one entity per id)
+
+
+04. An attribute deleted, then the entity - a deletion record each (Orion does not name the attribute)
+======================================================================================================
+204
+204
+deleted /plant1 Machine urn:ngsi-ld:Machine:M1 feeds Relationship deletedAt="REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+deleted /plant1 Machine urn:ngsi-ld:Machine:M1 - - deletedAt="REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+
+
+05. concord stopped, a change made, started - its two subscriptions found again, a gap, then the change
+=======================================================================================================
+201
+concord's subscriptions: 2
+204
+gap - - - - -
+updated /plant1 Machine urn:ngsi-ld:Machine:M3 temp Number value=31
+
+
+06. The changes subscription deleted on the broker - made again, a gap, then the next change
+============================================================================================
+204
+concord's subscriptions: 2
+204
+gap - - - - -
+updated /plant1 Machine urn:ngsi-ld:Machine:M3 temp Number value=32
+
+
+07. The deletions subscription set inactive - active again, a gap, then the next change
+======================================================================================
+204
+its status: active
+204
+gap - - - - -
+updated /plant1 Machine urn:ngsi-ld:Machine:M3 temp Number value=33
+
+
+08. The same notification, its times fixed, posted directly - in two service paths, for two types
+=================================================================================================
+200
+records: +1
+200
+the same again: +1
+200
+another service path: +2
+200
+another type: +3
+updated /k Machine urn:ngsi-ld:Machine:K1 temp Number value=7
+updated /other Machine urn:ngsi-ld:Machine:K1 temp Number value=7
+updated /k Pump urn:ngsi-ld:Machine:K1 temp Number value=7
+keys: 3
+
+
+09. Deletions with the builtin dateDeleted, posted directly - deletedAt is the broker's dateDeleted
+==================================================================================================
+200
+200
+deleted /k Machine urn:ngsi-ld:Machine:K1 temp None deletedAt="2026-12-21T12:30:00.000000Z"
+deleted /k Machine urn:ngsi-ld:Machine:K1 - - deletedAt="2026-12-21T12:31:00.000000Z"
+
+
+--TEARDOWN--
+concordStop v2
+brokerStop
