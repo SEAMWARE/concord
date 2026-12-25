@@ -1,0 +1,19 @@
+#!/bin/bash
+#
+# FILE            httpWait - wait until a server the e2e tests started (a broker, a relay) answers
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+#   test/httpWait <url> [curl options ...]
+#
+# Ready: a GET of <url> gets an answer, any status. Up to 120 s: a broker from its image (.github/scripts/coraine, CI)
+# is a container that docker starts first - on a busy CI runner that took more than the 5 s the scripts once waited,
+# and a test's first requests found no broker. Not answering by then: says so on stderr, exit 1.
+#
+url=$1; shift
+
+for i in $(seq 1 1200); do curl -s -o /dev/null "$@" "$url" && exit 0; sleep 0.1; done
+
+echo "httpWait: no answer from $url after 120 s" >&2
+exit 1

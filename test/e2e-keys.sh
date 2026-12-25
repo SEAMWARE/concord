@@ -32,7 +32,7 @@ keys()   { command grep -o '"key":"[0-9a-f]*"' "$1" | sort -u; }
 
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
 brokerPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+"$here/test/httpWait" "$url/types" || echo "FAILED  the broker at $url not answering"
 
 pids=""
 for s in a b; do

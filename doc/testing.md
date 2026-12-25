@@ -19,6 +19,8 @@ bad free) fails the test - its report is `/tmp/corValgrind.<test>.<pid>.vg`. `te
 concord's, each entry with the reason. A test goes on once its concord is ready (`test/concordWait`): `/health`
 answers and the log says how the subscriptions went, made or the broker not answering - under valgrind a start
 takes seconds (loading DuckDB, 8 s on a CI runner), and a change made before the subscription is not notified.
+The broker, and the relay of `e2e-guarantees.sh`, are waited for the same way, up to 120 s (`test/httpWait`): from its
+image the broker is a container that docker starts first, which on a busy CI runner took more than 5 s.
 
 | test | what it forces and checks |
 |---|---|

@@ -32,7 +32,7 @@ mkdir -p "$work"; brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$bro
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
 brokerPid=$!
 
-for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+"$here/test/httpWait" "$url/types" || echo "FAILED  the broker at $url not answering"
 
 "$here/test/concordRun" --brokerUrl http://localhost:$brokerPort --port $concordPort --notifyUrl http://localhost:$concordPort \
                --journalDir "$work/journal" --sinks jsonl --pluginDir "$here/sinks" --jsonlFile "$work/records.jsonl" \

@@ -135,13 +135,13 @@ while True:
     threading.Thread(target=pump, args=(u, c), daemon=True).start()
 ' $relayPort $concordPort >> "$work/relay.out" 2>&1 &
   relayPid=$!
-  for i in $(seq 1 50); do curl -s -o /dev/null http://localhost:$relayPort/health && break; sleep 0.1; done
+  "$here/test/httpWait" http://localhost:$relayPort/health || echo "FAILED  the relay on port $relayPort not answering"
 }
 
 mkdir -p "$work"; brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine.out" 2>&1 &
 brokerPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+"$here/test/httpWait" "$url/types" || echo "FAILED  the broker at $url not answering"
 
 E=urn:ngsi-ld:Machine:M1
 temp() { req PATCH /entities/$E/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
@@ -231,7 +231,7 @@ sleep 5                                   # two checks, --checkInterval 2
 check "7 broker down: no gap record"    "$(count)" 0
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine2.out" 2>&1 &
 brokerPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+"$here/test/httpWait" "$url/types" || echo "FAILED  the broker at $url not answering"
 sleep 3                                   # a check: the subscription is gone, created again
 check "7 broker back: recreated, logged" "$(logged "$work/log5/concord.log" 'is not on the broker')" yes
 req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":30}}" > /dev/null
@@ -250,7 +250,7 @@ check "8 broker down at start: concord runs" "$(kill -0 $concordPid 2>/dev/null 
 check "8 said in the log"                "$(logged "$work/log6/concord.log" 'does not answer')" yes
 "$brokerBin" -p $brokerPort -db ramDB > "$work/coraine3.out" 2>&1 &
 brokerPid=$!
-for i in $(seq 1 50); do curl -s -o /dev/null "$url/types" && break; sleep 0.1; done
+"$here/test/httpWait" "$url/types" || echo "FAILED  the broker at $url not answering"
 sleep 3                                   # a check: the subscription is made
 req POST /entities "{\"id\":\"$E\",\"type\":\"Machine\",\"temperature\":{\"type\":\"Property\",\"value\":40}}" > /dev/null
 waitCount 2 5
