@@ -1,0 +1,149 @@
+#
+# FILE            guarantees_broker.test - the broker down and back; concord before its broker; the broker unable to notify
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Against a throwaway coraine (ramDB), into the jsonl sink. In 03 the broker reaches concord through a TCP relay on
+# port 18670 (python), stopped while a change is made.
+#
+--NAME--
+the broker down and back empty; concord started before it; a notification the broker could not deliver - a gap each
+
+--TAGS--
+guarantees
+
+--INIT--
+brokerStart
+concordStart gbroker 18668 --checkInterval 2
+
+--RUN--
+#
+# 01. The broker down for two subscription checks - no gap record (a broker that does not answer says nothing of its
+#     subscriptions); back, empty (ramDB): the subscription found gone, created again, and with the first change one
+#     gap record
+# 02. concord started while the broker is down - it stays up; when the broker comes, the subscription is made, and the
+#     first change comes after a gap from concord's start (it was not subscribed)
+# 03. The broker cannot reach concord while it runs (the relay stopped) - the notification fails, and the broker does
+#     not send it again. concord learns it from the subscription's notification.lastFailure at its next check, says so,
+#     and the first change through after the relay is back comes after a gap record
+#
+d=/tmp/concordTest/gbroker
+source "$REPO_ROOT/test/funcTests/guaranteesHelpers.sh"
+relayStart()   # a TCP relay from port 18670 to concord's 18668: what the broker reaches concord through in 03
+{
+  python3 -I -c '
+import socket, sys, threading
+def pump(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d: break
+            b.sendall(d)
+    except OSError: pass
+    finally:
+        for s in (a, b):
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+l = socket.create_server(("::", 18670), family=socket.AF_INET6, dualstack_ipv6=True, reuse_port=False, backlog=64)
+while True:
+    c, _ = l.accept()
+    try:
+        u = socket.create_connection(("127.0.0.1", 18668))
+    except OSError:
+        c.close()
+        continue
+    threading.Thread(target=pump, args=(c, u), daemon=True).start()
+    threading.Thread(target=pump, args=(u, c), daemon=True).start()
+' >> /tmp/concordTest/relay.out 2>&1 &
+  echo $! > /tmp/concordTest/relay.pid
+  "$REPO_ROOT/test/httpWait" http://localhost:18670/health
+}
+
+
+echo "01. The broker down for two checks - no gap record; back empty - the subscription made again, a gap"
+echo "==================================================================================================="
+brokerStop
+sleep 5                         # two subscription checks (--checkInterval 2) with the broker down: no gap may come
+echo "records: $(count)"
+brokerStart
+logWait 'is not on the broker'
+echo "the subscription found gone, logged: $(logged 'is not on the broker')"
+req POST /entities '{"id":"'$E'","type":"Machine","temperature":{"type":"Property","value":30}}'
+recordsWait gbroker 2
+caughtUp 18668
+echo "records: $(lastOps 9)"
+echo
+echo
+
+
+echo "02. concord started while the broker is down - it stays up; the broker comes: a gap, then the change"
+echo "===================================================================================================="
+concordStop gbroker
+brokerStop
+concordStart gbroker 18668 --checkInterval 2
+logWait 'does not answer'
+echo "concord runs: $(kill -0 $(cat $d/concord.pid) 2> /dev/null && echo yes || echo no)"
+echo "said in the log: $(logged 'does not answer')"
+brokerStart
+logWait 'created (tenant'
+req POST /entities '{"id":"'$E'","type":"Machine","temperature":{"type":"Property","value":40}}'
+recordsWait gbroker 2
+caughtUp 18668
+echo "records: $(lastOps 9)"
+echo
+echo
+
+
+echo "03. The broker cannot reach concord - the failure seen at the next check; the relay back: a gap, then the change"
+echo "================================================================================================================"
+concordStop gbroker
+concordStart gbroker 18668 --checkInterval 2 --notifyUrl http://localhost:18670
+relayStart
+temp 50
+recordsWait gbroker 1
+echo "through the relay: $(lastOps 1)"
+pidStop /tmp/concordTest/relay.pid relay
+temp 51                         # the broker cannot deliver it
+logWait 'a notification failed' 100
+echo "the failure seen, logged: $(logged 'a notification failed')"
+relayStart
+v=$(untilThrough 52)
+echo "the relay back, a change comes through: $([ "$v" != none ] && echo yes || echo no)"
+echo "the failed one: $(command grep -c '"value":51[,}]' $records)"
+echo "the last two: $(lastOps 2)"
+pidStop /tmp/concordTest/relay.pid relay
+echo
+echo
+
+
+--EXPECT--
+01. The broker down for two checks - no gap record; back empty - the subscription made again, a gap
+===================================================================================================
+records: 0
+the subscription found gone, logged: yes
+201
+records: gap:- updated:temperature
+
+
+02. concord started while the broker is down - it stays up; the broker comes: a gap, then the change
+====================================================================================================
+concord runs: yes
+said in the log: yes
+201
+records: gap:- updated:temperature
+
+
+03. The broker cannot reach concord - the failure seen at the next check; the relay back: a gap, then the change
+================================================================================================================
+through the relay: updated:temperature
+the failure seen, logged: yes
+the relay back, a change comes through: yes
+the failed one: 0
+the last two: gap:- updated:temperature
+
+
+--TEARDOWN--
+pidStop /tmp/concordTest/relay.pid relay
+concordStop gbroker
+brokerStop

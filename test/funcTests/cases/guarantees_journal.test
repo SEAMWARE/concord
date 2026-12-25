@@ -1,0 +1,88 @@
+#
+# FILE            guarantees_journal.test - a torn journal tail; the journal full
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Against a throwaway coraine (ramDB), into the jsonl sink (--jsonlFailWhile: down while the file exists).
+#
+--NAME--
+a torn journal tail cut at the start; the journal full - 503s, then one gap record
+
+--TAGS--
+guarantees
+
+--INIT--
+\rm -f /tmp/concordTest/guarantees.sink-down
+brokerStart
+concordStart gjournal 18668 --jsonlFailWhile /tmp/concordTest/guarantees.sink-down --checkInterval 2
+
+--RUN--
+#
+# 01. A torn tail - bytes appended to the newest segment, as a crash in a write leaves them: cut at the start, said in
+#     the log, and the journal goes on
+# 02. The journal full (--journalMaxMb 1, the sink down) - 503 to the broker, said in the log; the sink back, the next
+#     change comes after one gap record (the broker does not send a refused notification again)
+#
+d=/tmp/concordTest/gjournal
+down=/tmp/concordTest/guarantees.sink-down
+source "$REPO_ROOT/test/funcTests/guaranteesHelpers.sh"
+
+
+echo "01. A torn tail - cut at the start, said in the log; the journal goes on"
+echo "========================================================================"
+req POST /entities '{"id":"'$E'","type":"Machine","temperature":{"type":"Property","value":20}}'
+recordsWait gjournal 1
+concordStop gjournal
+printf 'CNUS\x40\x00\x00\x00torn' >> $(ls $d/journal/*.jnl | tail -1)
+concordRestart gjournal 18668 --jsonlFailWhile $down --checkInterval 2
+echo "cut, said in the log: $(logged 'cut off')"
+v=$(untilThrough 100)
+echo "the journal goes on: $([ "$v" != none ] && echo yes || echo no)"
+echo
+echo
+
+
+echo "02. The journal full - 503s, said in the log; the sink back, a change comes after one gap record"
+echo "================================================================================================"
+concordStop gjournal
+\rm -rf $d/journal
+touch $down
+concordRestart gjournal 18668 --jsonlFailWhile $down --checkInterval 2 --journalMaxMb 1
+big=$(head -c 300000 /dev/zero | tr '\0' 'x')
+for i in 1 2 3 4 5; do
+  echo '{"blob":{"type":"Property","value":"'$i$big'"}}' > $d/blob.json
+  req PATCH /entities/$E/attrs @$d/blob.json > /dev/null
+  sleep 0.3                     # each its own notification: a journal entry each
+done
+logWait 'the journal is full'
+echo "full, said in the log: $(logged 'the journal is full')"
+gaps=$(command grep -c '"op":"gap"' $records)
+\rm -f $down
+caughtUp 18668
+v=$(untilThrough 600)
+echo "room again, a change comes through: $([ "$v" != none ] && echo yes || echo no)"
+echo "gap records for the refused ones: $(( $(command grep -c '"op":"gap"' $records) - gaps ))"
+echo
+echo
+
+
+--EXPECT--
+01. A torn tail - cut at the start, said in the log; the journal goes on
+========================================================================
+201
+cut, said in the log: yes
+the journal goes on: yes
+
+
+02. The journal full - 503s, said in the log; the sink back, a change comes after one gap record
+================================================================================================
+full, said in the log: yes
+room again, a change comes through: yes
+gap records for the refused ones: 1
+
+
+--TEARDOWN--
+concordStop gjournal
+brokerStop
+\rm -f /tmp/concordTest/guarantees.sink-down
