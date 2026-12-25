@@ -13,9 +13,9 @@ concord does not maintain views itself. The pieces:
 | the broker | the entities, and their notifications to concord | any NGSI-LD or NGSIv2 broker ([Brokers](brokers.md)); coraine also fills gaps |
 | concord | the notifications as records, gaps filled | `--sinks kafka` |
 | Kafka | the records, kept in order of arrival | a topic (`--kafkaTopic`) |
-| the IVM engine | reads the topic, keeps the views | [RisingWave](#risingwave), [Materialize](#materialize), [Feldera](#feldera) (tested); [others](#other-engines) |
-| the views | the SQL of what is wanted | [`ivm/risingwave.sql`](ivm/risingwave.sql), [`ivm/materialize.sql`](ivm/materialize.sql), [`ivm/feldera.sql`](ivm/feldera.sql): the base views, and two examples |
-| what reads the views | dashboards, applications, reports | through the engine's SQL interface (RisingWave, Materialize: the PostgreSQL protocol; Feldera: its REST API, or a connector that writes a view out) |
+| the IVM engine | reads the topic, keeps the views | [RisingWave](#risingwave), [Materialize](#materialize), [Feldera](#feldera), [Flink SQL](#flink-sql) (each tested) |
+| the views | the SQL of what is wanted | [`ivm/risingwave.sql`](ivm/risingwave.sql), [`ivm/materialize.sql`](ivm/materialize.sql), [`ivm/feldera.sql`](ivm/feldera.sql), [`ivm/flink.sql`](ivm/flink.sql): the base views, and two examples |
+| what reads the views | dashboards, applications, reports | through the engine's SQL interface (RisingWave, Materialize: the PostgreSQL protocol; Feldera: its REST API, or a connector that writes a view out); Flink writes its views into PostgreSQL tables |
 
 ## What the records give a view
 
@@ -157,6 +157,50 @@ out (Kafka, a database, a lake). What Feldera keeps: `concord_records` and each 
 
 [`test/e2e-ivm.sh`](testing.md) runs it as RisingWave's, with the test's topic in the connector.
 
-## Other engines
+## Flink SQL
 
-Flink SQL reads Kafka JSON topics too; its recipe, tested as the others are, is on the [roadmap](roadmap.md). What [a view does](#what-a-view-does-with-them) holds for each.
+Tested with Flink 2.2.2 and PostgreSQL 17 (2026-12-25). Flink keeps the views' state, not their rows: a job writes
+each view into a PostgreSQL table, by the table's primary key - a row that changes is updated, a row that leaves the
+view is deleted - and what reads the views reads PostgreSQL.
+
+```bash
+doc/ivm/flink-jars.sh flink-lib          # the Kafka and JDBC connectors, PostgreSQL's driver, OpenLineage (JDBC needs it)
+docker run -d --name postgres --network host -e POSTGRES_PASSWORD=postgres postgres:17
+psql -h localhost -U postgres -c 'CREATE DATABASE concord'
+psql -h localhost -U postgres -d concord -f doc/ivm/flink-postgres.sql
+P=$(printf 'jobmanager.rpc.address: localhost\ntaskmanager.numberOfTaskSlots: 8')
+for role in jobmanager taskmanager; do
+  docker run -d --name flink-$role --network host -e FLINK_PROPERTIES="$P" \
+    $(for j in $PWD/flink-lib/*.jar; do echo -v $j:/opt/flink/lib/$(basename $j):ro; done) flink:2.2.2-java17 $role
+done
+docker cp doc/ivm/flink.sql flink-jobmanager:/tmp/concord.sql
+docker exec flink-jobmanager bin/sql-client.sh -f /tmp/concord.sql      # submits the job
+```
+
+The topic, the bootstrap servers and the PostgreSQL database are in [`ivm/flink.sql`](ivm/flink.sql)
+(`concord.records`, `localhost:9092`, `jdbc:postgresql://localhost:5432/concord`, `postgres`/`postgres`): change them
+there.
+
+[`ivm/flink-postgres.sql`](ivm/flink-postgres.sql) makes the tables and, over them, views with the other recipes'
+names and columns: `concord_changes`, `concord_now`, `concord_gaps`, `concord_numbers_now`, `concord_changes_hourly`.
+Where they differ:
+
+- Flink's JDBC connector does not quote the column names it writes, so each table (`concord_now_rows`, ...) has
+  PostgreSQL's lowercase names; its view gives them concord's (`"entityId"`).
+- A primary key's columns cannot be NULL: where a part of a name is NULL in concord's records (`tenant`,
+  `servicePath`, `datasetId`, NGSI-LD's `v2Type`), it is `''` in `concord_now`, `concord_gaps` and the examples.
+- The times are `TIMESTAMP` in UTC, as concord writes them, without a zone.
+- `concord_entity_deletions` is in Flink only, as a step of `concord_now`.
+
+[`ivm/flink.sql`](ivm/flink.sql) reads the topic with the `raw` format: Flink's `json` format gives a member that is
+a number in one record and a string in another without its JSON type (a string without its quotes), and refuses
+`VARIANT`. Each record is taken apart with Flink's JSON functions; `value`, `object`, `geometry` and `subAttrs` are
+JSON text, `jsonb` in PostgreSQL (`stringtype=unspecified` in the JDBC URL lets PostgreSQL take the text into its
+`jsonb` columns). The views are Flink views, and one job - `EXECUTE STATEMENT SET` - writes the five tables.
+
+What Flink keeps: each view's state (the changes once, by key; the newest change of each attribute instance; the
+aggregates), in its state backend; checkpoints every 10 s (`execution.checkpointing.interval`). No watermark: a
+change that arrives late is counted.
+
+[`test/e2e-ivm.sh`](testing.md) runs it as the others, with the test's topic and database, and a table of its own
+written by the same job: the key of each record the job read (Flink keeps no `concord_records`). What [a view does](#what-a-view-does-with-them) holds for each.

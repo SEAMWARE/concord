@@ -25,6 +25,8 @@ env:
   RISINGWAVE_IMAGE: risingwavelabs/risingwave:v3.1.2      # the IVM test (doc/ivm.md)
   MATERIALIZE_IMAGE: materialize/materialized:v26.56.0   # the IVM test (doc/ivm.md)
   FELDERA_IMAGE: images.feldera.com/feldera/pipeline-manager:0.400.0   # the IVM test (doc/ivm.md)
+  FLINK_IMAGE: flink:2.2.2-java17                         # the IVM test (doc/ivm.md), with doc/ivm/flink-jars.sh's jars
+  POSTGRES_IMAGE: postgres:17                             # Flink's views (doc/ivm/flink-postgres.sql)
   COR_LIBS_LIST: corBase corLog corAlloc corArgs corTree corJson corHttp corRest
 
 jobs:
@@ -106,6 +108,21 @@ jobs:
           docker run -d --name concord-feldera --network host "$FELDERA_IMAGE"
           for i in $(seq 1 120); do
             curl -sf http://localhost:8080/healthz > /dev/null && break
+            sleep 1
+          done
+
+      - name: Flink and PostgreSQL, for the IVM test
+        run: |
+          concord/doc/ivm/flink-jars.sh "$PWD/flink-lib"
+          mounts=$(for jar in "$PWD"/flink-lib/*.jar; do echo "-v $jar:/opt/flink/lib/$(basename "$jar"):ro"; done)
+          properties=$(printf 'jobmanager.rpc.address: localhost\ntaskmanager.numberOfTaskSlots: 8\nparallelism.default: 1')
+          for role in jobmanager taskmanager; do
+            docker run -d --name concord-flink-$role --network host -e FLINK_PROPERTIES="$properties" $mounts "$FLINK_IMAGE" $role
+          done
+          docker run -d --name concord-postgres --network host -e POSTGRES_PASSWORD=postgres "$POSTGRES_IMAGE" -c port=5433
+          for i in $(seq 1 120); do
+            curl -sf http://localhost:8081/overview | grep -q '"taskmanagers":1' &&
+              PGPASSWORD=postgres psql -h localhost -p 5433 -U postgres -d postgres -tAc "SELECT 1" > /dev/null 2>&1 && break
             sleep 1
           done
 

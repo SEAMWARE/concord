@@ -13,11 +13,15 @@
 #                   docker run -d --name concord-materialize --network host materialize/materialized:v26.56.0
 #   feldera       FELDERA_URL (default http://localhost:8080)
 #                   docker run -d --name concord-feldera --network host images.feldera.com/feldera/pipeline-manager:0.400.0
+#   flink         a Flink with the Kafka and JDBC connectors (its jobmanager's container FLINK_CONTAINER, default
+#                 concord-flink-jobmanager; REST FLINK_URL, http://localhost:8081) and the PostgreSQL its views go to
+#                 (POSTGRES_HOST, localhost; POSTGRES_PORT, 5433; user and password postgres) - doc/testing.md
 #
 # A coraine that keeps the history (the gap is filled), concord into the kafka sink, and in a database of its own in
 # the engine (Feldera: a pipeline of its own) the views of doc/ivm/<engine>.sql - the file as the documentation gives
-# it (Feldera's: with this test's topic in its connector). The test's own queries are plain SQL, a column each, for
-# every engine to answer the same way:
+# it (Feldera's: with this test's topic in its connector; Flink's: with this test's topic and database, and a table
+# of the test's own, concord_test_records, the key of each record the job read - Flink keeps no concord_records). The
+# test's own queries are plain SQL, a column each, for every engine to answer the same way (Flink's: PostgreSQL's):
 #
 #   1  entities created and updated, an attribute instance with a datasetId, an attribute deleted, an entity deleted:
 #      concord_now - each attribute instance's value now - equal to the broker's entities
@@ -29,7 +33,7 @@
 #      is unchanged
 #   4  concord_numbers_now: the temperatures' count and average, as the broker's entities give them
 #
-#   test/e2e-ivm.sh [<workDir> [risingwave|materialize|feldera]]      (default: a new directory under /tmp; risingwave)
+#   test/e2e-ivm.sh [<workDir> [risingwave|materialize|feldera|flink]]      (default: a new directory under /tmp; risingwave)
 #
 # Ports: BROKER_PORT (1036), CONCORD_PORT_E2E (8668).
 #
@@ -43,12 +47,15 @@ kc=${KAFKA_CONTAINER:-concord-kafka}
 engine=${2:-risingwave}
 case $engine in
   risingwave)  dbHost=${RISINGWAVE_HOST:-localhost};  dbPort=${RISINGWAVE_PORT:-4566};  dbUser=root;        adminDb=dev; dropCascade="";         pgOptions="";;
+  flink)       dbHost=${POSTGRES_HOST:-localhost};    dbPort=${POSTGRES_PORT:-5433};    dbUser=postgres;    adminDb=postgres; dropCascade=" WITH (FORCE)"; pgOptions="";
+               flinkContainer=${FLINK_CONTAINER:-concord-flink-jobmanager}; flinkUrl=${FLINK_URL:-http://localhost:8081}; flinkJob=;;
   materialize) dbHost=${MATERIALIZE_HOST:-localhost}; dbPort=${MATERIALIZE_PORT:-6875}; dbUser=materialize; adminDb=materialize; dropCascade=" CASCADE"; pgOptions="-c welcome_message=off";;
   feldera)     felderaUrl=${FELDERA_URL:-http://localhost:8080}/v0;;
   *)           echo "FAILED  no such engine: $engine"; exit 1;;
 esac
 topic=concord.ivm.$$
 db=concord_ivm_$$
+records=concord_records; [ "$engine" = flink ] && records=concord_test_records
 url=http://localhost:$brokerPort/ngsi-ld/v1
 brokerDb=/tmp/concord-e2e-ivm-db.$brokerPort     # corDB's directory: /tmp, which the broker's container has too (CI)
 failures=0
@@ -62,7 +69,7 @@ failed() { echo "FAILED  $1"; failures=$((failures + 1)); }
 check()  { if [ "$2" = "$3" ]; then ok "$1"; else failed "$1 (got '$2', expected '$3')"; fi; }
 req()    { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$url$2" -H 'Content-Type: application/json' ${3:+--data-binary "$3"}; }
 temp()   { req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
-ivm()    { PGOPTIONS="$pgOptions" psql -h "$dbHost" -p "$dbPort" -U $dbUser -d "$1" -v ON_ERROR_STOP=1 -tA "${@:2}"; }
+ivm()    { PGOPTIONS="$pgOptions" PGPASSWORD=postgres psql -h "$dbHost" -p "$dbPort" -U $dbUser -d "$1" -v ON_ERROR_STOP=1 -tA "${@:2}"; }
 
 #
 # sql <query> - the rows, a line each, the columns separated by |: as psql -tA gives them (NULL empty, a boolean t or
@@ -193,6 +200,7 @@ cleanup()
 {
   [ -n "$concordPid" ] && concordStop
   [ -n "$brokerPid" ] && { kill $brokerPid 2>/dev/null; wait $brokerPid 2>/dev/null; }
+  [ -n "${flinkJob:-}" ] && curl -s -X PATCH "$flinkUrl/jobs/$flinkJob?mode=cancel" > /dev/null
   if [ "$engine" = feldera ]; then
     curl -s -X POST "$felderaUrl/pipelines/$db/stop?force=true" > /dev/null; felderaUntil 60 deployment_status Stopped > /dev/null
     curl -s -X POST "$felderaUrl/pipelines/$db/clear" > /dev/null;           felderaUntil 60 storage_status Cleared > /dev/null
@@ -218,6 +226,39 @@ if [ "$engine" = feldera ]; then
     || { curl -s "$felderaUrl/pipelines/$db" > "$work/feldera.out"; echo "FAILED  doc/ivm/feldera.sql (feldera.out)"; exit 1; }
   curl -s -X POST "$felderaUrl/pipelines/$db/start" > /dev/null
   [ "$(felderaUntil 120 deployment_status Running)" = Running ] || { echo "FAILED  the feldera pipeline not running"; exit 1; }
+elif [ "$engine" = flink ]; then
+  #
+  # The PostgreSQL tables; the program with this test's topic, consumer group and database, and the test's own sink in
+  # the same job; submitted, until the job runs
+  #
+  ivm $adminDb -c "CREATE DATABASE $db" > /dev/null || { echo "FAILED  no PostgreSQL at $dbHost:$dbPort"; exit 1; }
+  ivm $db -f "$here/doc/ivm/flink-postgres.sql" > "$work/flink-postgres.out" 2>&1 \
+    || { cat "$work/flink-postgres.out"; echo "FAILED  doc/ivm/flink-postgres.sql"; exit 1; }
+  ivm $db -c 'CREATE TABLE concord_test_records ("key" TEXT)' > /dev/null
+  python3 -I - "$here/doc/ivm/flink.sql" "$work/flink.sql" $topic $db "$dbPort" <<'EOF'
+import sys
+src, dst, topic, db, port = sys.argv[1:]
+s = open(src).read()
+for old, new in [("'concord.records'", "'" + topic + "'"), ("'concord-flink'", "'" + db + "'"),
+                 ("jdbc:postgresql://localhost:5432/concord?", "jdbc:postgresql://localhost:" + port + "/" + db + "?")]:
+    if old not in s:
+        sys.exit("flink.sql: no " + old)
+    s = s.replace(old, new)
+table = ("CREATE TEMPORARY TABLE pg_concord_test_records (`key` STRING) WITH ('connector' = 'jdbc', "
+         "'url' = 'jdbc:postgresql://localhost:" + port + "/" + db + "', 'username' = 'postgres', 'password' = 'postgres', "
+         "'table-name' = 'concord_test_records');\n\n")
+s = s.replace("EXECUTE STATEMENT SET\nBEGIN\n", table + "EXECUTE STATEMENT SET\nBEGIN\n"
+              "INSERT INTO pg_concord_test_records SELECT `key` FROM concord_records;\n")
+open(dst, "w").write(s)
+EOF
+  [ -f "$work/flink.sql" ] || { echo "FAILED  doc/ivm/flink.sql: not as the test knows it"; exit 1; }
+  docker cp "$work/flink.sql" "$flinkContainer:/tmp/$db.sql" > /dev/null
+  docker exec "$flinkContainer" bin/sql-client.sh -f "/tmp/$db.sql" > "$work/flink.out" 2>&1
+  flinkJob=$(command grep -o 'Job ID: [0-9a-f]*' "$work/flink.out" | tail -1 | cut -d' ' -f3)
+  [ -n "$flinkJob" ] || { echo "FAILED  doc/ivm/flink.sql: no job (flink.out)"; exit 1; }
+  end=$((SECONDS + 60))
+  until curl -s "$flinkUrl/jobs/$flinkJob" | command grep -q '"state":"RUNNING"' || [ $SECONDS -ge $end ]; do sleep 1; done
+  curl -s "$flinkUrl/jobs/$flinkJob" | command grep -q '"state":"RUNNING"' || { echo "FAILED  the flink job not running"; exit 1; }
 else
   ivm $adminDb -c "CREATE DATABASE $db" > /dev/null || { echo "FAILED  no $engine at $dbHost:$dbPort"; exit 1; }
   ivm $db -v topic=$topic -v kafka=localhost:9092 -f "$here/doc/ivm/$engine.sql" > "$work/$engine.out" 2>&1 \
@@ -304,9 +345,10 @@ check "2 the changes of the hour: each change once, the late ones too" \
 #
 changes=$(sql "SELECT count(*) FROM concord_changes")
 key=$(head -1 "$work/messages" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["key"])')
-copies=$(sql "SELECT count(*) FROM concord_records WHERE \"key\" = '$key'")      # after the gap, already 2: see doc/records.md
+copies=$(sql "SELECT count(*) FROM $records WHERE \"key\" = '$key'")      # after the gap, already 2: see doc/records.md
 head -1 "$work/messages" | docker exec -i $kc /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic $topic 2>/dev/null
-check "3 the record once more in concord_records" "$(sqlUntil 30 "SELECT count(*) FROM concord_records WHERE \"key\" = '$key'" $((copies + 1)))" $((copies + 1))
+check "3 the record once more in $records" "$(sqlUntil 30 "SELECT count(*) FROM $records WHERE \"key\" = '$key'" $((copies + 1)))" $((copies + 1))
+[ "$engine" = flink ] && sleep 3        # the job's other tables: written by the JDBC sink's flush, each second
 check "3 once in concord_changes" "$(sql "SELECT count(*) FROM concord_changes")" "$changes"
 check "3 concord_now is the broker's entities" "$(converged 3)" equal
 
