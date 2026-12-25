@@ -36,7 +36,7 @@ Last verified against the repository: **2026-12-21**.
 | Item | State | Value |
 |---|---|---|
 | URLs of the repositories holding the code base | ⛔ | `SEAMWARE/concord`, and the cor-libs it builds on: `SEAMWARE-cor/corBase`, `corLog`, `corAlloc`, `corArgs`, `corTree`, `corJson`, `corHttp`, `corRest` |
-| Version of the first catalogue release, a real tag | ⚠️ | 0.1.0, not tagged yet |
+| Version of the first catalogue release, a real tag | ✅ | [`v0.1.0`](https://github.com/SEAMWARE/concord/releases/tag/v0.1.0), 2026-12-24 - image `quay.io/seamware/concord:0.1.0` |
 | Location of the official `Dockerfile` | ✅ | `docker/Dockerfile` |
 | URL of the documentation, Read the Docs | ⛔ | `https://fiware-concord.readthedocs.io` - the project is not created yet |
 | Owner / caretaker | ✅ | Ken Zangelin |
@@ -106,7 +106,7 @@ Last verified against the repository: **2026-12-21**.
 | Read the Docs styled with the FIWARE and chapter CSS | ✅ | `fiware_readthedocs.css` in `mkdocs.yml`; the chapter badge on the [home page](index.md) |
 | Automatic documentation generation | ✅ | `mkdocs.yml` + `.readthedocs.yaml`; the option tables generated from the source (`tools/optionsTable.py`, checked in CI) |
 | Analytics for the Read the Docs portal | ⚠️ | with the Read the Docs project |
-| Docker image in FIWARE's Docker Hub / quay.io | ⛔ | `quay.io/seamware/concord` to be created; FIWARE's copy is a FF step |
+| Docker image in FIWARE's Docker Hub / quay.io | ⛔ | `quay.io/seamware/concord` is public, each release pushed by `.github/workflows/release.yml`; FIWARE's copy is a FF step |
 | Roadmap available and linked from FIWARE's | ✅ / ⛔ | [Roadmap](roadmap.md); the link is the FF's |
 | Release schedule aligned with FIWARE's | ⛔ | once in the Catalogue |
 | Access for the FIWARE monitoring tool | ⛔ | FF |
@@ -117,7 +117,7 @@ Last verified against the repository: **2026-12-21**.
 |---|---|---|
 | All FIWARE MUST requirements | ⚠️ | this page's ⚠️ rows |
 | OpenSSF Best Practices badge, passing | ⚠️ | to apply for: `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, issue and pull-request templates and tests in CI are in place |
-| Real need and adoption, presented to the TSC | ⛔ | after a first release |
+| Real need and adoption, presented to the TSC | ⛔ | not presented yet - the first release, 0.1.0, is out |
 | Stack Overflow tag | ✅ | [`fiware`](https://stackoverflow.com/questions/tagged/fiware), FIWARE's own, linked from the README and the home page |
 | Pull requests approved by a third party; CI green before merging | ⚠️ | every change through a pull request, reviewed by the maintainer; CI on every pull request - `main` to require it once CI has run green |
 
@@ -127,7 +127,7 @@ Last verified against the repository: **2026-12-21**.
 |---|---|---|
 | GitHub Issues for issue tracking | ✅ | |
 | README - description, table of contents, install, usage, API, licence | ✅ | |
-| README - badges: chapter, licence, docs, support, CI | ✅ | the docs and container badges resolve once Read the Docs and quay.io exist |
+| README - badges: chapter, licence, docs, support, CI | ✅ | the container badge resolves (`quay.io/seamware/concord`); the docs badge once the Read the Docs project exists |
 | Documentation in Markdown | ✅ | |
 | Repository description and topics | ✅ | |
 | Configurable through environment variables | ✅ | `CONCORD_<OPTION>` for every option |
