@@ -1,6 +1,7 @@
 #
 # CI - every pull request and every push to main: the build (release, C17), the docs, the checks of the generated
-# and the hand-kept files, the image, and the e2e tests against coraine's image (corTest), plain and with concord under valgrind
+# and the hand-kept files, the image, and the e2e tests against coraine's image (corTest), plain and with concord under
+# valgrind, the IVM tests apart from the others - jobs that run side by side
 #
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
@@ -30,10 +31,13 @@ env:
   COR_LIBS_LIST: corBase corLog corAlloc corArgs corTree corJson corHttp corRest
 
 jobs:
-  build-and-test:
-    name: build and e2e tests
+  #
+  # The build (release and C17) and the checks of the generated and the hand-kept files
+  #
+  checks:
+    name: build and checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,39 +83,93 @@ jobs:
           pip install -r concord/doc/requirements.txt
           cd concord && mkdocs build --strict
 
-      - name: Kafka, for the kafka test
+  #
+  # The e2e tests against coraine's image (corTest), in four jobs that run side by side: the IVM tests (tag ivm, with
+  # their engines) apart from the others, each plain and with concord under valgrind (--vt: a definite or indirect leak,
+  # or a memory error, fails the test). A service that does not come up fails its step: its tests would otherwise be
+  # left out of the run (corTestParams.sh), and the job would pass without them.
+  #
+  e2e:
+    name: e2e ${{ matrix.suite }}${{ matrix.valgrind && ', valgrind' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, ivm]
+        valgrind: [false, true]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: concord
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmicrohttpd-dev libssl-dev zlib1g-dev librdkafka-dev postgresql-client valgrind
+
+      - name: DuckDB (the parquet sink, and the CLI the parquet test reads with)
+        run: |
+          curl -fsSL -o /tmp/lib.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-shared-libs-linux-amd64.tar.gz"
+          curl -fsSL -o /tmp/cli.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"
+          mkdir -p /tmp/duckdb && tar -xzf /tmp/lib.tgz -C /tmp/duckdb && tar -xzf /tmp/cli.tgz -C /tmp/duckdb
+          sudo cp /tmp/duckdb/duckdb.h /usr/local/include/
+          sudo cp /tmp/duckdb/libduckdb.so /usr/local/lib/
+          sudo cp /tmp/duckdb/duckdb /usr/local/bin/
+          sudo ldconfig
+
+      - name: The cor-libs (main), beside concord
+        run: |
+          for lib in $COR_LIBS_LIST; do
+            git clone --depth 1 "https://github.com/SEAMWARE-cor/$lib.git"
+            echo "$lib $(git -C $lib rev-parse --short HEAD)"
+            make -C $lib -j"$(nproc)" all
+          done
+
+      - name: Build
+        run: make -C concord -j"$(nproc)"
+
+      - name: Kafka
         run: |
           docker run -d --name concord-kafka -p 9092:9092 apache/kafka:latest
           for i in $(seq 1 60); do
-            docker exec concord-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break
+            docker exec concord-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "Kafka not up after 60 s"; exit 1
 
-      - name: RisingWave, for the IVM test
+      - name: RisingWave
+        if: matrix.suite == 'ivm'
         run: |
           docker run -d --name concord-risingwave --network host "$RISINGWAVE_IMAGE" single_node
           for i in $(seq 1 120); do
-            psql -h localhost -p 4566 -U root -d dev -tAc "SELECT 1" > /dev/null 2>&1 && break
+            psql -h localhost -p 4566 -U root -d dev -tAc "SELECT 1" > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "RisingWave not up after 120 s"; exit 1
 
-      - name: Materialize, for the IVM test
+      - name: Materialize
+        if: matrix.suite == 'ivm'
         run: |
           docker run -d --name concord-materialize --network host "$MATERIALIZE_IMAGE"
           for i in $(seq 1 120); do
-            psql -h localhost -p 6875 -U materialize -d materialize -tAc "SELECT 1" > /dev/null 2>&1 && break
+            psql -h localhost -p 6875 -U materialize -d materialize -tAc "SELECT 1" > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "Materialize not up after 120 s"; exit 1
 
-      - name: Feldera, for the IVM test
+      - name: Feldera
+        if: matrix.suite == 'ivm'
         run: |
           docker run -d --name concord-feldera --network host "$FELDERA_IMAGE"
           for i in $(seq 1 120); do
-            curl -sf http://localhost:8080/healthz > /dev/null && break
+            curl -sf http://localhost:8080/healthz > /dev/null && exit 0
             sleep 1
           done
+          echo "Feldera not up after 120 s"; exit 1
 
-      - name: Flink and PostgreSQL, for the IVM test
+      - name: Flink and PostgreSQL
+        if: matrix.suite == 'ivm'
         run: |
           concord/doc/ivm/flink-jars.sh "$PWD/flink-lib"
           mounts=$(for jar in "$PWD"/flink-lib/*.jar; do echo "-v $jar:/opt/flink/lib/$(basename "$jar"):ro"; done)
@@ -122,9 +180,10 @@ jobs:
           docker run -d --name concord-postgres --network host -e POSTGRES_PASSWORD=postgres "$POSTGRES_IMAGE" -c port=5433
           for i in $(seq 1 120); do
             curl -sf http://localhost:8081/overview | grep -q '"taskmanagers":1' &&
-              PGPASSWORD=postgres psql -h localhost -p 5433 -U postgres -d postgres -tAc "SELECT 1" > /dev/null 2>&1 && break
+              PGPASSWORD=postgres psql -h localhost -p 5433 -U postgres -d postgres -tAc "SELECT 1" > /dev/null 2>&1 && exit 0
             sleep 1
           done
+          echo "Flink or PostgreSQL not up after 120 s"; exit 1
 
       - name: corTest (main), and the corJson tool its helpers sort JSON with (corJson/bin, beside it)
         run: |
@@ -136,20 +195,15 @@ jobs:
       - name: e2e tests (coraine from its image)
         run: |
           docker pull -q "$CORAINE_IMAGE"
-          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest
-
-      #
-      # The same tests, concord under valgrind: a definite or indirect leak, or a memory error, fails the test
-      #
-      - name: e2e tests, concord under valgrind (corTest --vt)
-        run: |
-          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest --vt
+          if [ "${{ matrix.suite }}" = ivm ]; then select="--tags ivm"; else select="--skip-tags ivm"; fi
+          if [ "${{ matrix.valgrind }}" = true ]; then vt=--vt; else vt=""; fi
+          cd concord && PATH="$PWD/.github/scripts:$PATH" corTest $select $vt
 
       - name: The tests' files, on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e
+          name: e2e-${{ matrix.suite }}${{ matrix.valgrind && '-valgrind' || '' }}
           path: |
             /tmp/concordTest
             /tmp/corValgrind.*

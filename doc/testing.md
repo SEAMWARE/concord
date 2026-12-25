@@ -73,4 +73,6 @@ says how it was seen to fail ([CONTRIBUTING](https://github.com/SEAMWARE/concord
 ## CI
 
 Every pull request builds concord (release and C17) and the image, and runs the tests against coraine's image, plain
-and with concord under valgrind; `main` is protected by it.
+and with concord under valgrind. The tests run in four jobs side by side: the IVM tests (tag `ivm`, `corTest --tags ivm`,
+with their engines) and the others (`--skip-tags ivm`), each plain and under valgrind. A service that does not come up
+fails its job, as its tests would otherwise be left out of the run.
