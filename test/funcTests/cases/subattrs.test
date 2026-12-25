@@ -1,0 +1,114 @@
+#
+# FILE            subattrs.test - a name given twice in a sub-attribute: the first one kept
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# JSON lets an object name a member twice. coraine wrote a second createdAt/modifiedAt pair into kept sub-attributes
+# (fixed in corNgsild#206), and the history it recorded before the fix keeps both: the first is the original time.
+# The notifications are posted to concord directly (as a broker would), no broker needed. records shows a name given
+# twice as written: twice.
+#
+--NAME--
+a name given twice in a sub-attribute: the first one kept
+
+--TAGS--
+subattrs
+
+--INIT--
+concordStart subattrs 8668 --brokerUrl http://localhost:1
+
+--RUN--
+#
+# 01. NGSI-LD: a sub-attribute with createdAt and modifiedAt twice - subAttrs has each once, the first
+# 02. NGSI-LD: a sub-attribute given twice, and a name twice one level further down - the first of each
+# 03. NGSIv2: a metadata given twice - the first
+#
+echo "01. NGSI-LD: a sub-attribute with createdAt and modifiedAt twice - each once, the first"
+echo "======================================================================================"
+notify 8668 /notify/broker '{"id":"urn:ngsi-ld:Sensor:S1","type":"Sensor","temperature":{"type":"Property","value":21,"modifiedAt":"2026-12-23T10:00:00.000Z",
+  "accuracy":{"type":"Property","value":0.1,"createdAt":"2026-12-23T09:00:00.000Z","modifiedAt":"2026-12-23T09:00:00.000Z",
+              "createdAt":"2026-12-23T10:00:00.000Z","modifiedAt":"2026-12-23T10:00:00.000Z"}}}'
+recordsWait subattrs 1
+records subattrs 1
+echo
+echo
+
+
+echo "02. NGSI-LD: a sub-attribute given twice, and a name twice one level further down - the first of each"
+echo "====================================================================================================="
+notify 8668 /notify/broker '{"id":"urn:ngsi-ld:Sensor:S1","type":"Sensor","temperature":{"type":"Property","value":22,"modifiedAt":"2026-12-23T10:00:01.000Z",
+  "accuracy":{"type":"Property","value":0.2,"source":{"type":"Property","value":"a","value":"b"}},
+  "accuracy":{"type":"Property","value":0.3}}}'
+recordsWait subattrs 2
+records subattrs 2
+echo
+echo
+
+
+echo "03. NGSIv2: a metadata given twice - the first"
+echo "=============================================="
+notify 8668 /notify/broker/v2 '{"id":"S2","type":"Sensor","temperature":{"type":"Number","value":23,"metadata":{"unit":{"type":"Text","value":"CEL"},"unit":{"type":"Text","value":"FAR"}}}}'
+recordsWait subattrs 3
+records subattrs 3
+echo
+echo
+
+
+--EXPECT--
+01. NGSI-LD: a sub-attribute with createdAt and modifiedAt twice - each once, the first
+======================================================================================
+200
+{
+  "key": "907a2e276a795973",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Sensor:S1",
+  "entityType": "Sensor",
+  "attr": "temperature",
+  "attrType": "Property",
+  "value": 21,
+  "subAttrs": {"accuracy":{"type":"Property","value":0.1,"createdAt":"2026-12-23T09:00:00.000Z","modifiedAt":"2026-12-23T09:00:00.000Z"}},
+  "modifiedAt": "2026-12-23T10:00:00.000000Z",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+02. NGSI-LD: a sub-attribute given twice, and a name twice one level further down - the first of each
+=====================================================================================================
+200
+{
+  "key": "958c9f3c3ec6f172",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Sensor:S1",
+  "entityType": "Sensor",
+  "attr": "temperature",
+  "attrType": "Property",
+  "value": 22,
+  "subAttrs": {"accuracy":{"type":"Property","value":0.2,"source":{"type":"Property","value":"a"}}},
+  "modifiedAt": "2026-12-23T10:00:01.000000Z",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+03. NGSIv2: a metadata given twice - the first
+==============================================
+200
+{
+  "key": "REGEX([0-9a-f]{16})",
+  "op": "updated",
+  "source": "broker",
+  "servicePath": "/",
+  "entityId": "S2",
+  "entityType": "Sensor",
+  "attr": "temperature",
+  "attrType": "Number",
+  "value": 23,
+  "subAttrs": {"unit":{"type":"Text","value":"CEL"}},
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+--TEARDOWN--
+concordStop subattrs

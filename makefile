@@ -123,10 +123,10 @@ c17:
 	$(MAKE) BUILD=c17 EXTRA_CFLAGS="-std=c17 -D_GNU_SOURCE $(EXTRA_CFLAGS)" all
 
 test: all
-	corTest
+	COR_TEST_NO_REAP=on corTest
 
 valgrind: all
-	corTest --vt
+	COR_TEST_NO_REAP=on corTest --vt
 
 docs:
 	mkdocs build --strict

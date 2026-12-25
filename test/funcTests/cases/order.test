@@ -1,0 +1,140 @@
+#
+# FILE            order.test - notifications out of order
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# With several broker instances behind a load balancer, a later change can reach concord before an earlier one. The
+# notifications are posted to concord directly (as a broker would), no broker needed.
+#
+--NAME--
+notifications out of order: an older change is still a change, a repeat is not
+
+--TAGS--
+order
+
+--INIT--
+concordStart order 8668 --brokerUrl http://localhost:1
+
+--RUN--
+#
+# 01. The newer first: the temperature at t2, the location at t0 - a record each
+# 02. Then the older: the temperature at t1 (a change - written), the location still t0 (not)
+# 03. The newer again - nothing
+# 04. A change after them, t3 - written: the 4th record, so 03 wrote none
+#
+sensor()   # sensor <temperature> <its modifiedAt>
+{
+  notify 8668 /notify/broker '{"id":"urn:ngsi-ld:Sensor:S1","type":"Sensor",
+    "temperature":{"type":"Property","value":'$1',"modifiedAt":"'$2'"},
+    "location":{"type":"GeoProperty","value":{"type":"Point","coordinates":[2.1,41.4]},"modifiedAt":"2026-12-22T09:00:00.000Z"}}'
+}
+
+echo "01. The newer first: the temperature at t2, the location at t0 - a record each"
+echo "=============================================================================="
+sensor 22 2026-12-22T10:00:02.000Z
+recordsWait order 2
+records order 1
+echo
+echo
+
+
+echo "02. Then the older: the temperature at t1 - written; the location still t0 - not"
+echo "================================================================================"
+sensor 21 2026-12-22T10:00:01.000Z
+recordsWait order 3
+records order 3
+echo
+echo
+
+
+echo "03. The newer again - nothing"
+echo "============================="
+sensor 22 2026-12-22T10:00:02.000Z
+echo
+echo
+
+
+echo "04. A change after them, t3 - written: the 4th record, so 03 wrote none"
+echo "======================================================================="
+sensor 23 2026-12-22T10:00:03.000Z
+recordsWait order 4
+records order 4
+echo "records: $(wc -l < /tmp/concordTest/order/records.jsonl)"
+echo
+echo
+
+
+--EXPECT--
+01. The newer first: the temperature at t2, the location at t0 - a record each
+==============================================================================
+200
+{
+  "key": "8addfd3790dbd532",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Sensor:S1",
+  "entityType": "Sensor",
+  "attr": "temperature",
+  "attrType": "Property",
+  "value": 22,
+  "modifiedAt": "2026-12-22T10:00:02.000000Z",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+{
+  "key": "a1b3f20a1655c91e",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Sensor:S1",
+  "entityType": "Sensor",
+  "attr": "location",
+  "attrType": "GeoProperty",
+  "value": {"type":"Point","coordinates":[2.1,41.4]},
+  "geometry": {"type":"Point","coordinates":[2.1,41.4]},
+  "modifiedAt": "2026-12-22T09:00:00.000000Z",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+02. Then the older: the temperature at t1 - written; the location still t0 - not
+================================================================================
+200
+{
+  "key": "6ef3a4c8bef00441",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Sensor:S1",
+  "entityType": "Sensor",
+  "attr": "temperature",
+  "attrType": "Property",
+  "value": 21,
+  "modifiedAt": "2026-12-22T10:00:01.000000Z",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+
+
+03. The newer again - nothing
+=============================
+200
+
+
+04. A change after them, t3 - written: the 4th record, so 03 wrote none
+=======================================================================
+200
+{
+  "key": "7a7a1ada45ce1edc",
+  "op": "updated",
+  "source": "broker",
+  "entityId": "urn:ngsi-ld:Sensor:S1",
+  "entityType": "Sensor",
+  "attr": "temperature",
+  "attrType": "Property",
+  "value": 23,
+  "modifiedAt": "2026-12-22T10:00:03.000000Z",
+  "receivedAt": "REGEX(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)"
+}
+records: 4
+
+
+--TEARDOWN--
+concordStop order
