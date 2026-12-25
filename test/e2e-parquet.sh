@@ -19,8 +19,8 @@ set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
-brokerPort=${BROKER_PORT:-1036}
-concordPort=${CONCORD_PORT_E2E:-8668}
+brokerPort=${BROKER_PORT:-2036}
+concordPort=${CONCORD_PORT_E2E:-18668}
 url=http://localhost:$brokerPort/ngsi-ld/v1
 records=$work/records.jsonl
 pdir=$work/parquet

@@ -23,7 +23,7 @@ set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
-port=${CONCORD_PORT_E2E:-8668}
+port=${CONCORD_PORT_E2E:-18668}
 failures=0
 
 \rm -rf "$work"; mkdir -p "$work/log1" "$work/log2" "$work/log3"

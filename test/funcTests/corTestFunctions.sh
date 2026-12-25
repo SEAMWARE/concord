@@ -39,7 +39,7 @@ e2eRun()
 # prints what they gave in --RUN-- (compared to --EXPECT--), and stops them in --TEARDOWN--. The three sections are
 # three scripts: what one starts the next finds by the pid files under /tmp/concordTest.
 #
-# Ports: the broker BROKER_PORT (1036); a concord the port its test gives.
+# Ports: the broker BROKER_PORT (2036); a concord the port its test gives.
 #
 
 #
@@ -54,9 +54,9 @@ brokerStart()
   pidStop "$dir/broker.pid" "the broker of an earlier test" || return 1     # left by a run that was killed
   \cp "$(command -v coraine)" "$dir/coraine-e2e" || return 1
   [ $# = 0 ] && set -- -db ramDB
-  "$dir/coraine-e2e" -p "${BROKER_PORT:-1036}" "$@" > "$dir/broker.out" 2>&1 &
+  "$dir/coraine-e2e" -p "${BROKER_PORT:-2036}" "$@" > "$dir/coraine.broker.log" 2>&1 &
   echo $! > "$dir/broker.pid"
-  "$REPO_ROOT/test/httpWait" "http://localhost:${BROKER_PORT:-1036}/ngsi-ld/v1/types"
+  "$REPO_ROOT/test/httpWait" "http://localhost:${BROKER_PORT:-2036}/ngsi-ld/v1/types"
 }
 
 #
@@ -95,7 +95,7 @@ concordStart()
   local opts=" $* "
   pidStop "$dir/concord.pid" "concord $name of an earlier test" || return 1   # left by a run that was killed
   \rm -rf "$dir"; mkdir -p "$dir"
-  [[ "$opts" == *" --brokerUrl "* ]] || set -- "$@" --brokerUrl "http://localhost:${BROKER_PORT:-1036}"
+  [[ "$opts" == *" --brokerUrl "* ]] || set -- "$@" --brokerUrl "http://localhost:${BROKER_PORT:-2036}"
   [[ "$opts" == *" --notifyUrl "* ]] || set -- "$@" --notifyUrl "http://localhost:$port"
   [[ "$opts" == *" --sinks "* ]]     || set -- "$@" --sinks jsonl --jsonlFile "$dir/records.jsonl"
   "$REPO_ROOT/test/concordRun" --port "$port" --journalDir "$dir/journal" --logDir "$dir" --pluginDir "$REPO_ROOT/sinks" "$@" \
@@ -122,7 +122,7 @@ concordStop()
 #
 req()
 {
-  curl -s -o /dev/null -w '%{http_code}\n' -X "$1" "http://localhost:${BROKER_PORT:-1036}/ngsi-ld/v1$2" \
+  curl -s -o /dev/null -w '%{http_code}\n' -X "$1" "http://localhost:${BROKER_PORT:-2036}/ngsi-ld/v1$2" \
        -H 'Content-Type: application/json' ${3:+-d "$3"}
 }
 
