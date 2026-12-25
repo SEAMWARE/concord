@@ -247,6 +247,17 @@ jobs:
           done
           echo "Feldera not up after 120 s"; exit 1
 
+      #
+      # The jars from the cache when doc/ivm/flink-jars.sh is that of an earlier run: Maven Central does not always
+      # answer a runner (all six requests of one job refused, 2026-12-25)
+      #
+      - name: The Flink jars' cache
+        if: matrix.suite == 'flink'
+        uses: actions/cache@v4
+        with:
+          path: flink-lib
+          key: flink-lib-${{ hashFiles('concord/doc/ivm/flink-jars.sh') }}
+
       - name: Flink and PostgreSQL
         if: matrix.suite == 'flink'
         run: |
