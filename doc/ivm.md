@@ -13,9 +13,9 @@ concord does not maintain views itself. The pieces:
 | the broker | the entities, and their notifications to concord | any NGSI-LD or NGSIv2 broker ([Brokers](brokers.md)); coraine also fills gaps |
 | concord | the notifications as records, gaps filled | `--sinks kafka` |
 | Kafka | the records, kept in order of arrival | a topic (`--kafkaTopic`) |
-| the IVM engine | reads the topic, keeps the views | [RisingWave](#risingwave), [Materialize](#materialize) (tested); [others](#other-engines) |
-| the views | the SQL of what is wanted | [`ivm/risingwave.sql`](ivm/risingwave.sql), [`ivm/materialize.sql`](ivm/materialize.sql): the base views, and two examples |
-| what reads the views | dashboards, applications, reports | through the engine's SQL interface (both: the PostgreSQL protocol) |
+| the IVM engine | reads the topic, keeps the views | [RisingWave](#risingwave), [Materialize](#materialize), [Feldera](#feldera) (tested); [others](#other-engines) |
+| the views | the SQL of what is wanted | [`ivm/risingwave.sql`](ivm/risingwave.sql), [`ivm/materialize.sql`](ivm/materialize.sql), [`ivm/feldera.sql`](ivm/feldera.sql): the base views, and two examples |
+| what reads the views | dashboards, applications, reports | through the engine's SQL interface (RisingWave, Materialize: the PostgreSQL protocol; Feldera: its REST API, or a connector that writes a view out) |
 
 ## What the records give a view
 
@@ -124,7 +124,39 @@ ON concord_now ("entityId")`): the index is kept in memory.
 
 [`test/e2e-ivm.sh`](testing.md) runs it as RisingWave's.
 
+## Feldera
+
+Tested with Feldera 0.400.0 (2026-12-25), its pipeline manager's image:
+
+```bash
+docker run -d --name feldera --network host images.feldera.com/feldera/pipeline-manager:0.400.0
+```
+
+A Feldera program is a pipeline's, made and started through the REST API (or the web console on port 8080, or the
+`fda` command); the topic and the bootstrap servers are in the connector of `concord_records` in
+[`ivm/feldera.sql`](ivm/feldera.sql) (`concord.records`, `localhost:9092`: change them there):
+
+```bash
+python3 -c 'import json; print(json.dumps({"name": "concord", "program_code": open("doc/ivm/feldera.sql").read()}))' > /tmp/concord.json
+curl -X PUT http://localhost:8080/v0/pipelines/concord -H 'Content-Type: application/json' -d @/tmp/concord.json
+curl http://localhost:8080/v0/pipelines/concord              # until program_status is Success: the SQL compiled
+curl -X POST http://localhost:8080/v0/pipelines/concord/start
+curl -G http://localhost:8080/v0/pipelines/concord/query --data-urlencode 'sql=SELECT * FROM concord_now' --data-urlencode format=json
+```
+
+[`ivm/feldera.sql`](ivm/feldera.sql) makes the same tables and views as RisingWave's file, with the same columns
+(`concord_changes` has `v2Type` as well): `concord_records` is a table whose connector reads the topic, the rest
+materialized views. Where it differs: `value`, `object`, `geometry` and `subAttrs` are `VARIANT` (`TYPEOF("value")`
+gives the JSON's type, `CAST("value" AS DOUBLE)` a number); the times are `TIMESTAMP`, without a zone - concord's are
+in UTC; the hour is `FLOOR("changedAt" TO HOUR)`. No `LATENESS` is declared: a change that arrives late is counted,
+and Feldera keeps all it needs for that.
+
+What reads the views: an ad-hoc query (`/query`, as above; it runs in another SQL engine, DataFusion, over the
+materialized views - plain SQL, without Feldera's own functions), or an output connector that writes a view's changes
+out (Kafka, a database, a lake). What Feldera keeps: `concord_records` and each materialized view in its storage.
+
+[`test/e2e-ivm.sh`](testing.md) runs it as RisingWave's, with the test's topic in the connector.
+
 ## Other engines
 
-Flink SQL and Feldera read Kafka JSON topics too; their recipes, tested as RisingWave's and Materialize's are, are on
-the [roadmap](roadmap.md). What [a view does](#what-a-view-does-with-them) holds for each.
+Flink SQL reads Kafka JSON topics too; its recipe, tested as the others are, is on the [roadmap](roadmap.md). What [a view does](#what-a-view-does-with-them) holds for each.
