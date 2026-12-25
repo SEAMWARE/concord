@@ -26,7 +26,7 @@
 #
 #   test/e2e-v2.sh <workDir> coraine|orion
 #
-# coraine: on the PATH, run as a copy on port 1036 with --apiPlugins ngsiv2 (exit 77, skipped, for a coraine without it). Orion: fiware/orion and mongo:8.2 in
+# coraine: on the PATH, run as a copy on port 2036 with --apiPlugins ngsiv2 (exit 77, skipped, for a coraine without it). Orion: fiware/orion and mongo:8.2 in
 # Docker (the containers concord-e2e-orion and concord-e2e-mongo), Orion on port 21036 (below the ephemeral range, 32768-60999, where an outgoing connection may hold a port); it reaches concord through
 # host.docker.internal.
 #
@@ -35,7 +35,7 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
 brokerKind=${2:-coraine}
-port=${CONCORD_PORT_E2E:-8668}
+port=${CONCORD_PORT_E2E:-18668}
 failures=0
 
 \rm -rf "$work"; mkdir -p "$work"
@@ -67,7 +67,7 @@ if [ "$brokerKind" = orion ]; then
     exit 1
   fi
 else
-  brokerPort=${BROKER_PORT:-1036}
+  brokerPort=${BROKER_PORT:-2036}
   notifyHost=localhost
   brokerBin=$work/coraine-e2e; \cp "$(command -v coraine)" "$brokerBin"      # out of reach of a "killall coraine"
   "$brokerBin" -p $brokerPort -db ramDB --apiPlugins ngsiv2 > "$work/coraine.out" 2>&1 &

@@ -15,6 +15,16 @@
 #                FLINK_CONTAINER (concord-flink-jobmanager), and a PostgreSQL on POSTGRES_HOST:POSTGRES_PORT (localhost:5433)
 #   docker       docker runs (Orion's container, for the NGSIv2 test against Orion)
 #
+#
+# concord's suite runs beside others (coraine's, the ETSI suite) on its own ports - the broker 2036, concord 18668 and
+# up, Orion 21036 - and its own files: corTest's follow file, log and valgrind reports, and the broker log it copies
+# beside a failed test (corTest: "Suites side by side")
+#
+export COR_TEST_FOLLOW=${COR_TEST_FOLLOW:-/tmp/sTest.concord.out}
+export COR_TEST_LOG=${COR_TEST_LOG:-/tmp/corTest.concord.log}
+export COR_VALGRIND_PREFIX=${COR_VALGRIND_PREFIX:-/tmp/corValgrind.concord}
+export COR_TEST_BROKER_LOGS=${COR_TEST_BROKER_LOGS:-/tmp/concordTest/coraine.broker.log}
+
 COR_TEST_FEATURES="base"
 [ -f sinks/parquet.so ] && COR_TEST_FEATURES="$COR_TEST_FEATURES parquet"
 docker exec "${KAFKA_CONTAINER:-concord-kafka}" true > /dev/null 2>&1 && COR_TEST_FEATURES="$COR_TEST_FEATURES kafka"

@@ -30,14 +30,14 @@
 #
 #   test/e2e-v2-fill.sh <workDir>      (default: a new directory under /tmp)
 #
-# Ports: BROKER_PORT (1036), CONCORD_PORT_E2E (8668) and the next one. Exit 77: a coraine without the ngsiv2 plugin.
+# Ports: BROKER_PORT (2036), CONCORD_PORT_E2E (18668) and the next one. Exit 77: a coraine without the ngsiv2 plugin.
 #
 set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-$(mktemp -d)}
-brokerPort=${BROKER_PORT:-1036}
-livePort=${CONCORD_PORT_E2E:-8668}
+brokerPort=${BROKER_PORT:-2036}
+livePort=${CONCORD_PORT_E2E:-18668}
 fillPort=$((livePort + 1))
 failures=0
 brokerPid=

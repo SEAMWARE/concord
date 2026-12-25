@@ -2,16 +2,19 @@
 
 concord's tests run the real thing: a broker, concord, the sinks, and checks on what ends up in them. Each starts a
 throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, from a copy of the binary named
-`coraine-e2e` (so that a `killall coraine` on the machine does not take it), on port 1036, and concord on 8668.
+`coraine-e2e` (so that a `killall coraine` on the machine does not take it), on port 2036, and concord on 18668.
 
     make test                         # all of them: corTest, on the PATH (SEAMWARE-cor/corTest)
     make valgrind                     # all of them, concord under valgrind: corTest --vt
-    COR_TEST_NO_REAP=on corTest test/funcTests/cases/keys.test   # one
+    corTest test/funcTests/cases/keys.test   # one
     test/e2e-guarantees.sh <dir>      # one script, its files in <dir>
 
-`COR_TEST_NO_REAP=on`: at its start corTest otherwise kills what an earlier run of coraine's tests left - every other
-corTest run, the coraines on ports 1026-1035 and the corTestClients on 77xx, whoever started them. concord's tests use
-none of them; a test stops what an earlier, killed run of its own left (its pid files under `/tmp/concordTest`).
+The suite runs beside others - coraine's, the ETSI suite - on the same machine: its own ports (the broker 2036,
+concord 18668 and up, Orion 21036) and its own files (`/tmp/concordTest`; corTest's follow file
+`/tmp/sTest.concord.out`, log `/tmp/corTest.concord.log` and valgrind reports, set in
+`test/funcTests/corTestParams.sh`). corTest kills only what an earlier run of the same repo left; `make test` sets
+`COR_TEST_NO_REAP=on` all the same, as a corTest from before that killed what coraine's suite runs, whoever started
+it. A test stops what an earlier, killed run of its own left (its pid files under `/tmp/concordTest`).
 
 [corTest](https://github.com/SEAMWARE-cor/corTest) runs the tests of `test/funcTests/cases`, of two kinds:
 
@@ -25,7 +28,7 @@ none of them; a test stops what an earlier, killed run of its own left (its pid 
 
 **Under valgrind** (`corTest --vt`), every concord a test starts runs in valgrind (`test/concordRun`), and is stopped
 with SIGTERM: a definite or indirect leak, or a memory error (an invalid read or write, an uninitialised value, a
-bad free) fails the test - its report is `/tmp/corValgrind.<test>.<pid>.vg`. `test/valgrind.supp` holds what is not
+bad free) fails the test - its report is `/tmp/corValgrind.concord.<test>.<pid>.vg`. `test/valgrind.supp` holds what is not
 concord's, each entry with the reason. A test goes on once its concord is ready (`test/concordWait`): `/health`
 answers and the log says how the subscriptions went, made or the broker not answering - under valgrind a start
 takes seconds (loading DuckDB, 8 s on a CI runner), and a change made before the subscription is not notified.
