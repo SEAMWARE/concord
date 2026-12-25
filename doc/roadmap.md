@@ -11,8 +11,8 @@ Snowflake, Flink.
   GIS tools and Spark (Apache Sedona) that read it.
 - **Object storage for the parquet sink** - S3 and compatible stores (MinIO), through DuckDB's httpfs.
 - **Fewer, larger Parquet files** - a compaction of a day's files when the day is over.
-- **IVM recipes for Flink SQL and Feldera** - as RisingWave's and Materialize's ([Incremental views](ivm.md)): the views
-  of `doc/ivm/<engine>.sql`, each tested end to end against the broker's entities.
+- **An IVM recipe for Flink SQL** - as RisingWave's, Materialize's and Feldera's ([Incremental views](ivm.md)): the
+  views of `doc/ivm/flink.sql`, tested end to end against the broker's entities.
 - **Other brokers in the tests** - the e2e tests against Scorpio, Stellio and Orion-LD as well as coraine.
 - **Metrics** - Prometheus `GET /metrics`: notifications taken, refused, records per sink, backlog, gaps.
 - **Credentials** - a token (or OAuth2 client credentials) toward the broker, for its subscriptions and the gap

@@ -11,9 +11,13 @@
 #                   docker run -d --name concord-risingwave --network host risingwavelabs/risingwave:v3.1.2 single_node
 #   materialize   MATERIALIZE_HOST (default localhost), MATERIALIZE_PORT (6875)
 #                   docker run -d --name concord-materialize --network host materialize/materialized:v26.56.0
+#   feldera       FELDERA_URL (default http://localhost:8080)
+#                   docker run -d --name concord-feldera --network host images.feldera.com/feldera/pipeline-manager:0.400.0
 #
 # A coraine that keeps the history (the gap is filled), concord into the kafka sink, and in a database of its own in
-# the engine the views of doc/ivm/<engine>.sql - the file as the documentation gives it:
+# the engine (Feldera: a pipeline of its own) the views of doc/ivm/<engine>.sql - the file as the documentation gives
+# it (Feldera's: with this test's topic in its connector). The test's own queries are plain SQL, a column each, for
+# every engine to answer the same way:
 #
 #   1  entities created and updated, an attribute instance with a datasetId, an attribute deleted, an entity deleted:
 #      concord_now - each attribute instance's value now - equal to the broker's entities
@@ -25,7 +29,7 @@
 #      is unchanged
 #   4  concord_numbers_now: the temperatures' count and average, as the broker's entities give them
 #
-#   test/e2e-ivm.sh [<workDir> [risingwave|materialize]]      (default: a new directory under /tmp; risingwave)
+#   test/e2e-ivm.sh [<workDir> [risingwave|materialize|feldera]]      (default: a new directory under /tmp; risingwave)
 #
 # Ports: BROKER_PORT (1036), CONCORD_PORT_E2E (8668).
 #
@@ -40,6 +44,7 @@ engine=${2:-risingwave}
 case $engine in
   risingwave)  dbHost=${RISINGWAVE_HOST:-localhost};  dbPort=${RISINGWAVE_PORT:-4566};  dbUser=root;        adminDb=dev; dropCascade="";         pgOptions="";;
   materialize) dbHost=${MATERIALIZE_HOST:-localhost}; dbPort=${MATERIALIZE_PORT:-6875}; dbUser=materialize; adminDb=materialize; dropCascade=" CASCADE"; pgOptions="-c welcome_message=off";;
+  feldera)     felderaUrl=${FELDERA_URL:-http://localhost:8080}/v0;;
   *)           echo "FAILED  no such engine: $engine"; exit 1;;
 esac
 topic=concord.ivm.$$
@@ -58,7 +63,46 @@ check()  { if [ "$2" = "$3" ]; then ok "$1"; else failed "$1 (got '$2', expected
 req()    { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$url$2" -H 'Content-Type: application/json' ${3:+--data-binary "$3"}; }
 temp()   { req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs "{\"temperature\":{\"type\":\"Property\",\"value\":$1}}" > /dev/null; }
 ivm()    { PGOPTIONS="$pgOptions" psql -h "$dbHost" -p "$dbPort" -U $dbUser -d "$1" -v ON_ERROR_STOP=1 -tA "${@:2}"; }
-sql()    { ivm $db -c "$1"; }
+
+#
+# sql <query> - the rows, a line each, the columns separated by |: as psql -tA gives them (NULL empty, a boolean t or
+# f, JSON as text). Feldera: its ad-hoc query, as JSON lines, written that way
+#
+sql()
+{
+  if [ "$engine" != feldera ]; then ivm $db -c "$1"; return; fi
+  curl -s -G "$felderaUrl/pipelines/$db/query" --data-urlencode "sql=$1" --data-urlencode format=json | python3 -I -c '
+import json, sys
+def text(v):
+    return "" if v is None else ("t" if v else "f") if isinstance(v, bool) else v if isinstance(v, str) else json.dumps(v)
+for line in sys.stdin.read().splitlines():
+    if not line.strip():
+        continue
+    row = json.loads(line)
+    if "error_code" in row:
+        sys.exit("feldera: " + row.get("message", line))
+    print("|".join(text(v) for v in row.values()))'
+}
+
+#
+# feldera <what> - the pipeline's status member: program_status, deployment_status, storage_status
+#
+feldera() { curl -s "$felderaUrl/pipelines/$db" | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1]))' "$1"; }
+
+#
+# felderaUntil <seconds> <what> <value> - until the pipeline's status member has the value; the last one
+#
+felderaUntil()
+{
+  local end=$((SECONDS + $1)) got=""
+  while [ $SECONDS -lt $end ]; do
+    got=$(feldera "$2")
+    [ "$got" = "$3" ] && break
+    case "$got" in *Error*) break;; esac
+    sleep 1
+  done
+  echo "$got"
+}
 
 #
 # now - concord_now, one line an attribute instance: entity|attr|datasetId|value (a Relationship: its object), sorted;
@@ -66,8 +110,7 @@ sql()    { ivm $db -c "$1"; }
 #
 now()
 {
-  sql "SELECT \"entityId\" || '|' || \"attr\" || '|' || COALESCE(\"datasetId\", '') || '|' || COALESCE(\"value\"::VARCHAR, \"object\"::VARCHAR, '')
-       FROM concord_now" | python3 -I -c '
+  sql "SELECT \"entityId\", \"attr\", COALESCE(\"datasetId\", ''), COALESCE(\"value\", \"object\") FROM concord_now" | python3 -I -c '
 import json, sys
 for line in sys.stdin.read().splitlines():
     f = line.split("|", 3)
@@ -150,16 +193,36 @@ cleanup()
 {
   [ -n "$concordPid" ] && concordStop
   [ -n "$brokerPid" ] && { kill $brokerPid 2>/dev/null; wait $brokerPid 2>/dev/null; }
-  ivm $adminDb -c "DROP DATABASE IF EXISTS $db$dropCascade" > /dev/null 2>&1
+  if [ "$engine" = feldera ]; then
+    curl -s -X POST "$felderaUrl/pipelines/$db/stop?force=true" > /dev/null; felderaUntil 60 deployment_status Stopped > /dev/null
+    curl -s -X POST "$felderaUrl/pipelines/$db/clear" > /dev/null;           felderaUntil 60 storage_status Cleared > /dev/null
+    curl -s -X DELETE "$felderaUrl/pipelines/$db" > /dev/null
+  else
+    ivm $adminDb -c "DROP DATABASE IF EXISTS $db$dropCascade" > /dev/null 2>&1
+  fi
   \rm -rf "$brokerDb"
 }
 trap cleanup EXIT
 
 docker exec $kc /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic $topic > /dev/null \
   || { echo "FAILED  no topic $topic"; exit 1; }      # the engine's source needs it (concord's first record would make it)
-ivm $adminDb -c "CREATE DATABASE $db" > /dev/null || { echo "FAILED  no $engine at $dbHost:$dbPort"; exit 1; }
-ivm $db -v topic=$topic -v kafka=localhost:9092 -f "$here/doc/ivm/$engine.sql" > "$work/$engine.out" 2>&1 \
-  || { cat "$work/$engine.out"; echo "FAILED  doc/ivm/$engine.sql"; exit 1; }
+if [ "$engine" = feldera ]; then
+  #
+  # The program, the topic its connector names this test's; the pipeline made, compiled, started
+  #
+  python3 -I -c 'import json, sys; print(json.dumps({"name": sys.argv[2], "program_code": open(sys.argv[1]).read().replace("\"concord.records\"", "\"" + sys.argv[3] + "\"")}))' \
+    "$here/doc/ivm/feldera.sql" $db $topic > "$work/feldera.json"
+  curl -sf -X PUT "$felderaUrl/pipelines/$db" -H 'Content-Type: application/json' --data-binary @"$work/feldera.json" > "$work/feldera.out" \
+    || { echo "FAILED  no feldera at $felderaUrl"; exit 1; }
+  [ "$(felderaUntil 600 program_status Success)" = Success ] \
+    || { curl -s "$felderaUrl/pipelines/$db" > "$work/feldera.out"; echo "FAILED  doc/ivm/feldera.sql (feldera.out)"; exit 1; }
+  curl -s -X POST "$felderaUrl/pipelines/$db/start" > /dev/null
+  [ "$(felderaUntil 120 deployment_status Running)" = Running ] || { echo "FAILED  the feldera pipeline not running"; exit 1; }
+else
+  ivm $adminDb -c "CREATE DATABASE $db" > /dev/null || { echo "FAILED  no $engine at $dbHost:$dbPort"; exit 1; }
+  ivm $db -v topic=$topic -v kafka=localhost:9092 -f "$here/doc/ivm/$engine.sql" > "$work/$engine.out" 2>&1 \
+    || { cat "$work/$engine.out"; echo "FAILED  doc/ivm/$engine.sql"; exit 1; }
+fi
 
 #
 # The broker runs from a copy named coraine-e2e: a "killall coraine" does not reach it (CI: the image's wrapper)
@@ -185,7 +248,7 @@ check "1 concord_now is the broker's entities" "$(converged 1)" equal
 sleep 3                    # M3's only change in the gap's time (and its margin) will be its deletion
 check "1 M2 gone, M1's status gone" "$(command grep -c 'Machine:M2\|status' "$work/now.1")" 0
 check "1 a deletion's change time is its deletedAt, not the modifiedAt it has (its value's before)" \
-  "$(sql "SELECT count(*) FILTER (WHERE \"modifiedAt\" IS NOT NULL)::VARCHAR || ' ' || count(*) FILTER (WHERE \"changedAt\" <> \"deletedAt\")::VARCHAR FROM concord_changes WHERE \"op\" = 'deleted'")" "2 0"
+  "$(sql "SELECT count(*) FROM concord_changes WHERE \"op\" = 'deleted' AND \"modifiedAt\" IS NOT NULL") $(sql "SELECT count(*) FROM concord_changes WHERE \"op\" = 'deleted' AND \"changedAt\" <> \"deletedAt\"")" "2 0"
 
 #
 # 2 - a gap, filled; its records after newer ones
@@ -203,12 +266,15 @@ concordStart
 # last update made - M1's temperature now
 #
 closed=no
-values=""
 for last in $(seq 200 215); do
   temp $last
-  values="$values${values:+,}'$last'::JSONB"
-  [ "$(sqlUntil 10 "SELECT count(*) > 0 FROM concord_changes WHERE \"attr\" = 'temperature' AND \"value\" IN ($values)" t)" = t ] &&
-    { closed=yes; break; }
+  end=$((SECONDS + 10))
+  while [ $SECONDS -lt $end ]; do
+    sql "SELECT \"value\" FROM concord_changes WHERE \"entityId\" = 'urn:ngsi-ld:Machine:M1' AND \"attr\" = 'temperature'" > "$work/temperatures"
+    [ "$(awk '$1 >= 200' "$work/temperatures")" != "" ] && { closed=yes; break; }
+    sleep 1
+  done
+  [ $closed = yes ] && break
 done
 check "2 the gap closed by an update" $closed yes
 check "2 the gap filled" "$(sqlUntil 60 "SELECT count(*) FROM concord_gaps WHERE \"filled\"" 1)" 1
@@ -250,9 +316,9 @@ check "3 concord_now is the broker's entities" "$(converged 3)" equal
 check "4 concord_numbers_now: the temperatures' count and average, as the broker's" "$(python3 -I -c '
 import sys
 v = [float(l.split("|")[3]) for l in open(sys.argv[1]) if "|temperature|" in l]
-n, avg = sys.argv[2].split()
+n, avg = sys.argv[2].split("|")
 print(int(n) == len(v) and abs(float(avg) - sum(v) / len(v)) < 1e-9, len(v))' "$work/broker.3" \
-  "$(sql "SELECT \"instances\"::VARCHAR || ' ' || \"avg\"::VARCHAR FROM concord_numbers_now WHERE \"attr\" = 'temperature'")")" "True 2"
+  "$(sql "SELECT \"instances\", \"avg\" FROM concord_numbers_now WHERE \"attr\" = 'temperature'")")" "True 2"
 
 echo
 [ $failures = 0 ] && echo "e2e-ivm ($engine): all passed (files in $work)" || { echo "e2e-ivm ($engine): $failures FAILED (files in $work)"; exit 1; }
