@@ -143,7 +143,7 @@ their `modifiedAt` (`observedAt` for a measurement's own time); a reader that ne
 
 ## How it is tested
 
-[`test/e2e-guarantees.sh`](testing.md) forces each case: a sink down while updates come; concord stopped and started; a
+The [guarantees tests](testing.md) force each case: a sink down while updates come; concord stopped and started; a
 torn journal tail; a full journal, and the gap it leaves; the broker down and back without its subscriptions; concord
 started before its broker. [`fill.test`](testing.md) fills gaps from a broker that keeps history, and
 [`v2_fill.test`](testing.md) an NGSIv2 gap: each filled record equal to the one a running concord made of the

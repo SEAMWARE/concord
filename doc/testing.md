@@ -7,7 +7,7 @@ throwaway [coraine](https://coraine.readthedocs.io) with its in-memory store, fr
     make test                         # all of them: corTest, on the PATH (SEAMWARE-cor/corTest)
     make valgrind                     # all of them, concord under valgrind: corTest --vt
     corTest test/funcTests/cases/keys.test   # one
-    test/e2e-guarantees.sh <dir>      # one script, its files in <dir>
+    test/e2e-ivm.sh <dir> feldera     # the IVM script, its files in <dir>
 
 The suite runs beside others - coraine's, the ETSI suite - on the same machine: its own ports (the broker 2036,
 concord 18668 and up, Orion 21036) and its own files (`/tmp/concordTest`; corTest's follow file
@@ -32,12 +32,14 @@ bad free) fails the test - its report is `/tmp/corValgrind.concord.<test>.<pid>.
 concord's, each entry with the reason. A test goes on once its concord is ready (`test/concordWait`): `/health`
 answers and the log says how the subscriptions went, made or the broker not answering - under valgrind a start
 takes seconds (loading DuckDB, 8 s on a CI runner), and a change made before the subscription is not notified.
-The broker, and the relay of `e2e-guarantees.sh`, are waited for the same way, up to 120 s (`test/httpWait`): from its
+The broker, and the relay of `guarantees_broker.test`, are waited for the same way, up to 120 s (`test/httpWait`): from its
 image the broker is a container that docker starts first, which on a busy CI runner took more than 5 s.
 
 | test | what it forces and checks |
 |---|---|
-| `e2e-guarantees.sh` | **1** a create: a record per attribute. **2** an update: only the changed attribute. **3** the sink down while updates come: nothing written; back, exactly the records missed, none twice; `/health` shows the failures and the backlog, then neither. **4** concord stopped, a change made, started: nothing written again, a gap, then every attribute. **5** a torn journal tail: cut, and the journal goes on. **6** the journal full: 503, and one gap when there is room again. **7** the broker down: no gap; back without the subscription: made again, one gap. **8** concord started before the broker: it runs, subscribes when the broker comes, one gap **9** the broker cannot reach concord (a relay in between, stopped): the failure seen at the next check, and a gap before the next change. |
+| `guarantees_sink.test` | **01** a create: a record per attribute. **02** an update: only the changed attribute. **03** the sink down while updates come: nothing written; back, exactly the records missed, none twice; `/health` shows the failures and the backlog, then neither. **04** concord stopped, a change made, started: nothing written again, a gap, then every attribute. |
+| `guarantees_journal.test` | **01** a torn journal tail: cut, and the journal goes on. **02** the journal full: 503, and one gap when there is room again (from the refusal, and from the broker's `lastFailure`: either makes it). |
+| `guarantees_broker.test` | **01** the broker down: no gap; back without the subscription: made again, one gap. **02** concord started before the broker: it runs, subscribes when the broker comes, one gap. **03** the broker cannot reach concord (a relay in between, stopped): the failure seen at the next check, and a gap before the next change. |
 | `fill.test` | against a coraine that keeps history (`--database corDB --troe corDB`): **1** concord stopped while three updates, an attribute deletion and an entity creation happen: the gap, then each of them, then one `gapFilled` with the gap's times; the change that closed the gap written once; an attribute with a sub-attribute, updated through NGSI-LD and NGSIv2 in the gap (`--apiPlugins ngsiv2`): filled with its sub-attribute, `createdAt` and `modifiedAt` once in it; the deleted attribute's record with the times of its value before; an entity with a Scope of two: `scope` `/a,/b` on its records, no `scope` attribute **2** 25 entities and 150 updates of one attribute in a gap: more than one page of entities and of instances, every change filled **3** concord stopped in the middle of a fill (`--testFillDelay`): kept in `fills`, filled at the next start **4** `--noGapFill`: a gap, no fill **5** a broker without history (422): the gap not filled, the log says why |
 | `keys.test` | two concord instances (two sources) on one broker: the same changes with the same times, no key in common |
 | `stop.test` | SIGTERM while four clients post notifications, each journal write held 300 ms (some answered 200, some 503): nothing in the history after a restart that was not answered 200 (a notification kept but left unanswered fails this), and every 200 in it; a second concord on the same journal directory does not start |

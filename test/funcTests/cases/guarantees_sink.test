@@ -1,0 +1,125 @@
+#
+# FILE            guarantees_sink.test - a record per change; the sink down; concord stopped and started
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Against a throwaway coraine (ramDB), into the jsonl sink (--jsonlFailWhile: down while the file exists).
+#
+--NAME--
+a record per change; the sink down and back, none lost or twice; a restart goes on from the cursor, after a gap
+
+--TAGS--
+guarantees
+
+--INIT--
+\rm -f /tmp/concordTest/guarantees.sink-down
+brokerStart
+concordStart gsink 18668 --jsonlFailWhile /tmp/concordTest/guarantees.sink-down --checkInterval 2
+
+--RUN--
+#
+# 01. A create - one record per attribute
+# 02. An update - a record for the changed attribute only (the notification carries all four)
+# 03. The sink down while three updates come - nothing written meanwhile; back, the three records and no other (the
+#     change cache rolled back with each failed batch)
+# 04. concord stopped, an update made, concord started - the sink goes on from its cursor, none of the records of
+#     before written again; updates every 2 s until one comes through (the broker, having seen a notification fail,
+#     may drop the next ones for a while: its cooldown), just before it a gap record and, nothing known unchanged
+#     after a gap, every attribute - the three unchanged with the keys of their earlier records
+#
+d=/tmp/concordTest/gsink
+down=/tmp/concordTest/guarantees.sink-down
+source "$REPO_ROOT/test/funcTests/guaranteesHelpers.sh"
+health() { curl -s http://localhost:18668/health | python3 -I -c "import sys, json; k = json.load(sys.stdin)['sinks'][0]; print($1)"; }
+
+
+echo "01. A create - one record per attribute"
+echo "======================================="
+req POST /entities '{"id":"'$E'","type":"Machine","temperature":{"type":"Property","value":20},"status":{"type":"Property","value":"running"},
+  "location":{"type":"GeoProperty","value":{"type":"Point","coordinates":[2.1,41.4]}},"line":{"type":"Relationship","object":"urn:ngsi-ld:Line:L1"}}'
+recordsWait gsink 4
+caughtUp 18668
+echo "records: $(count)"
+echo
+echo
+
+
+echo "02. An update - a record for the changed attribute only"
+echo "======================================================="
+temp 21
+recordsWait gsink 5
+caughtUp 18668
+echo "records: $(count) - the last: $(lastOps 1)"
+echo
+echo
+
+
+echo "03. The sink down while three updates come - nothing written; back, the three and no other"
+echo "==========================================================================================="
+touch $down
+temp 22; temp 23; temp 24
+for i in $(seq 1 100); do [ "$(health 'k["failures"]')" -ge 2 ] && break; sleep 0.1; done     # the batch failed, and failed again
+echo "records while down: $(count)"
+echo "/health failing, behind: $(health 'k["failures"] > 0, k["behind"] > 0')"
+\rm -f $down
+recordsWait gsink 8
+caughtUp 18668
+echo "records: $(count) - the last three: $(lastOps 3)"
+echo "keys: $(keys)"
+echo "/health failures, behind, written: $(health 'k["failures"], k["behind"], k["lastWriteAt"] is not None')"
+echo "the failures logged: $(logged 'not written')"
+echo
+echo
+
+
+echo "04. concord stopped, an update made, started - on from the cursor; a gap, then every attribute"
+echo "==============================================================================================="
+concordStop gsink
+temp 25                         # notified to nobody
+before=$(count)
+concordRestart gsink 18668 --jsonlFailWhile $down --checkInterval 2
+caughtUp 18668
+echo "written again: $(($(count) - before))"
+v=$(untilThrough 26)
+echo "an update comes through: $([ "$v" != none ] && echo yes || echo no)"
+echo "the last five: $(tail -n 5 $records | python3 -I -c 'import sys, json; print(" ".join(sorted(r["op"] + ":" + r.get("attr", "-") for r in map(json.loads, sys.stdin))))')"
+echo "new keys: $(($(keys) - before))"
+echo
+echo
+
+
+--EXPECT--
+01. A create - one record per attribute
+=======================================
+201
+records: 4
+
+
+02. An update - a record for the changed attribute only
+=======================================================
+records: 5 - the last: updated:temperature
+
+
+03. The sink down while three updates come - nothing written; back, the three and no other
+===========================================================================================
+records while down: 5
+/health failing, behind: True True
+records: 8 - the last three: updated:temperature updated:temperature updated:temperature
+keys: 8
+/health failures, behind, written: 0 0 True
+the failures logged: yes
+
+
+04. concord stopped, an update made, started - on from the cursor; a gap, then every attribute
+===============================================================================================
+written again: 0
+an update comes through: yes
+the last five: gap:- updated:line updated:location updated:status updated:temperature
+new keys: 2
+
+
+--TEARDOWN--
+concordStop gsink
+brokerStop
+\rm -f /tmp/concordTest/guarantees.sink-down
