@@ -84,24 +84,47 @@ pidStop()
 #
 # concordStart <name> <port> [options] - a concord on <port>, its files in /tmp/concordTest/<name> (journal/, concord.log,
 # records.jsonl), until it is ready (test/concordWait: its subscriptions made, or the broker found not answering).
-# Given: --port, --journalDir, --logDir, --pluginDir. Unless the options name them: --brokerUrl (the broker on
-# BROKER_PORT), --notifyUrl (http://localhost:<port>) and the sink (--sinks jsonl --jsonlFile <dir>/records.jsonl).
-# Under corTest --vt it runs under valgrind (test/concordRun).
+# Given: --port, --logDir, --pluginDir. Unless the options name them: --journalDir (<dir>/journal), --brokerUrl (the
+# broker on BROKER_PORT), --notifyUrl (http://localhost:<port>) and the sink (--sinks jsonl --jsonlFile
+# <dir>/records.jsonl). Under corTest --vt it runs under valgrind (test/concordRun).
 #
 concordStart()
+{
+  pidStop "/tmp/concordTest/$1/concord.pid" "concord $1 of an earlier test" || return 1   # left by a run that was killed
+  \rm -rf "/tmp/concordTest/$1"
+  concordRestart "$@"
+}
+
+#
+# concordRestart <name> <port> [options] - concordStart, on what the concord <name> left: its journal, its records
+#
+concordRestart()
 {
   local name=$1 port=$2; shift 2
   local dir=/tmp/concordTest/$name
   local opts=" $* "
-  pidStop "$dir/concord.pid" "concord $name of an earlier test" || return 1   # left by a run that was killed
-  \rm -rf "$dir"; mkdir -p "$dir"
-  [[ "$opts" == *" --brokerUrl "* ]] || set -- "$@" --brokerUrl "http://localhost:${BROKER_PORT:-2036}"
-  [[ "$opts" == *" --notifyUrl "* ]] || set -- "$@" --notifyUrl "http://localhost:$port"
-  [[ "$opts" == *" --sinks "* ]]     || set -- "$@" --sinks jsonl --jsonlFile "$dir/records.jsonl"
-  "$REPO_ROOT/test/concordRun" --port "$port" --journalDir "$dir/journal" --logDir "$dir" --pluginDir "$REPO_ROOT/sinks" "$@" \
-    > "$dir/concord.out" 2>&1 &
+  mkdir -p "$dir"
+  [[ "$opts" == *" --journalDir "* ]] || set -- "$@" --journalDir "$dir/journal"
+  [[ "$opts" == *" --brokerUrl "* ]]  || set -- "$@" --brokerUrl "http://localhost:${BROKER_PORT:-2036}"
+  [[ "$opts" == *" --notifyUrl "* ]]  || set -- "$@" --notifyUrl "http://localhost:$port"
+  [[ "$opts" == *" --sinks "* ]]      || set -- "$@" --sinks jsonl --jsonlFile "$dir/records.jsonl"
+  "$REPO_ROOT/test/concordRun" --port "$port" --logDir "$dir" --pluginDir "$REPO_ROOT/sinks" "$@" >> "$dir/concord.out" 2>&1 &
   echo $! > "$dir/concord.pid"
   "$REPO_ROOT/test/concordWait" "$port" "$dir"
+}
+
+#
+# caughtUp <port> - until every sink of the concord on <port> has written all of its journal (/health: each sink's
+# "behind" 0; at most 60 s); says so if not
+#
+caughtUp()
+{
+  local i
+  for i in $(seq 1 600); do
+    curl -s "http://localhost:$1/health" | python3 -I -c 'import json, sys; s = json.load(sys.stdin)["sinks"]; sys.exit(not s or any(x["behind"] for x in s))' 2> /dev/null && return 0
+    sleep 0.1
+  done
+  echo "caughtUp: the sinks of the concord on port $1 still behind after 60 s"
 }
 
 #
@@ -169,4 +192,14 @@ for line in sys.stdin:
     for i, (k, v) in enumerate(r):
         print("  " + json.dumps(k) + ": " + dump(v) + ("," if i < len(r) - 1 else ""))
     print("}")'
+}
+
+#
+# kafkaConsume <topic> - the topic's messages, "<key><TAB><value>" a line (the Kafka of KAFKA_CONTAINER, default
+# concord-kafka; what it has within 4 s)
+#
+kafkaConsume()
+{
+  docker exec "${KAFKA_CONTAINER:-concord-kafka}" /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+    --topic "$1" --from-beginning --timeout-ms 4000 --formatter-property print.key=true 2> /dev/null | command grep "^urn:"
 }
