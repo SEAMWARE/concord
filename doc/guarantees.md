@@ -119,12 +119,15 @@ A record can be written more than once:
 - a batch that a sink failed to write comes again - Kafka may then hold a message of the failed attempt too; the
   jsonl file may hold the lines a failed write got out;
 - after a gap, unchanged attributes are written again (above);
+- after a restart, the batch since a sink's saved cursor is written again, and with it every attribute its
+  notifications carry: the change cache is in memory, a restart starts with it empty;
 - after notifications that arrived out of order, an attribute that changed between them can come again with its
   earlier record's key ([Order](#order));
 - a [filled gap](#filling-a-gap) brings again the changes of its margins that concord had taken in, and all of a fill
   that a stop cut short.
 
-The parquet sink writes no row twice: a retried batch replaces its file.
+A batch written again adds no row to the parquet sink: it replaces its file. The other duplicates come in batches of
+their own, in parquet too.
 
 A record's `key` is the same every time: a hash of the source, the tenant, the entity, the attribute instance and the
 change's time. A reader that needs each change once keeps one record per key.

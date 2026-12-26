@@ -1,0 +1,211 @@
+#
+# FILE            parquet.test - the parquet sink, beside the jsonl sink
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Both sinks on the same journal; the Parquet files read back with the duckdb CLI.
+#
+# REQUIRE_FEATURE: parquet
+#
+--NAME--
+the parquet sink beside jsonl: typed columns, the same records; parquet down a while - back, none lost, none twice
+
+--TAGS--
+parquet
+
+--INIT--
+brokerStart
+d=/tmp/concordTest/parquet
+concordStart parquet 18668 --sinks jsonl,parquet --jsonlFile $d/records.jsonl --parquetDir $d/parquet --parquetFailWhile $d/parquet-down
+
+--RUN--
+#
+# 01. An entity created, its temperature updated - the same records in both sinks, each value in its typed column
+# 02. The parquet sink down (--parquetFailWhile) for three updates while jsonl goes on; back - the same rows, none twice
+# 03. The times - TIMESTAMP WITH TIME ZONE, the instant of the jsonl record's ISO string
+# 04. A stop after a batch was written, before its cursor was saved - the batch written again: it starts with the same
+#     record, so its file has the same name and is replaced - no file added, its change once
+# 05. The cursor cannot be saved - no batch written until it is (two batches written again would be one now, cut
+#     elsewhere: a file added, rows twice); restarted - no file added, the changes once
+# (After a restart the change cache is empty: a batch written again brings the entity's unchanged attributes again, with
+# their keys - documented duplicates, in any sink; not counted here.)
+#
+d=/tmp/concordTest/parquet
+E=urn:ngsi-ld:Machine:M1
+pq="read_parquet('$d/parquet/*/*.parquet', hive_partitioning = true)"
+q()           { duckdb -no-agent -noheader -csv -c "SET TimeZone='UTC'; $1" 2>&1; }
+jsonlKeys()   { command grep -o '"key":"[0-9a-f]*"' $d/records.jsonl 2> /dev/null | cut -d'"' -f4 | sort -u | tr '\n' ' '; }
+parquetKeys() { q "SELECT DISTINCT key FROM $pq" | sort | tr '\n' ' '; }
+jsonlCount()  { jsonlKeys | wc -w; }
+written()     # written <n> - until jsonl has <n> records (by key) and parquet the same keys (at most 120 s; DuckDB's first
+{             # write under valgrind takes seconds); then the counts
+  local i
+  for i in $(seq 1 1200); do
+    [ "$(jsonlCount)" = "$1" ] && [ "$(parquetKeys)" = "$(jsonlKeys)" ] && break
+    sleep 0.1
+  done
+  echo "jsonl records: $(jsonlCount)"
+  [ "$(parquetKeys)" = "$(jsonlKeys)" ] && echo "parquet: the same keys" || echo "parquet keys: $(parquetKeys) - jsonl keys: $(jsonlKeys)"
+}
+temp() { req PATCH /entities/$E/attrs '{"temperature":{"type":"Property","value":'$1'}}'; }
+
+echo "01. An entity created, its temperature updated - the same records in both sinks, each value in its typed column"
+echo "================================================================================================================"
+req POST /entities '{"id":"'$E'","type":"Machine","scope":["/a","/b"],"expiresAt":"2099-01-01T00:00:00Z",
+  "temperature":{"type":"Property","value":20,"unitCode":"CEL"},"speed":{"type":"Property","value":1.5,"expiresAt":"2098-01-01T00:00:00Z"},
+  "on":{"type":"Property","value":true},"status":{"type":"Property","value":"running"},
+  "location":{"type":"GeoProperty","value":{"type":"Point","coordinates":[2.1,41.4]}},"line":{"type":"Relationship","object":"urn:ngsi-ld:Line:L1"},
+  "feeds":{"type":"Relationship","object":["urn:ngsi-ld:Machine:M2","urn:ngsi-ld:Machine:M3"]}}'
+temp 21
+written 8
+echo "integer, unitCode (the PATCH replaces the attribute: no unitCode):"
+q "SELECT valueInteger, unitCode FROM $pq WHERE attr = 'temperature' ORDER BY modifiedAt"
+echo "number: $(q "SELECT valueNumber FROM $pq WHERE attr = 'speed'")"
+echo "bool: $(q "SELECT valueBool FROM $pq WHERE attr = 'on'")"
+echo "text: $(q "SELECT valueText FROM $pq WHERE attr = 'status'")"
+echo "object, attrType: $(q "SELECT object, attrType FROM $pq WHERE attr = 'line'")"
+echo "several targets, jsonl object: $(command grep '"attr":"feeds"' $d/records.jsonl | python3 -I -c 'import sys, json; print(json.load(sys.stdin).get("object"))')"
+echo "several targets, parquet object, valueJson: $(q "SELECT coalesce(object, 'NULL'), valueJson FROM $pq WHERE attr = 'feeds'")"
+echo "geometry, the first coordinate: $(q "SELECT json_extract(geometry, '\$.coordinates[0]')::DOUBLE FROM $pq WHERE attr = 'location'")"
+echo "expiresAt, the entity's and the instance's: $(q "SELECT strftime(entityExpiresAt, '%Y'), strftime(expiresAt, '%Y') FROM $pq WHERE attr = 'speed'")"
+echo "the Scope: $(q "SELECT DISTINCT scope FROM $pq")"
+echo "the day partition is today: $(q "SELECT DISTINCT date FROM $pq" | command grep -c "^$(date -u +%Y-%m-%d)$")"
+echo
+echo
+
+
+echo "02. The parquet sink down (--parquetFailWhile) for three updates while jsonl goes on; back - the same rows, none twice"
+echo "======================================================================================================================"
+touch $d/parquet-down
+temp 22; temp 23; temp 24
+for i in $(seq 1 300); do       # until parquet has failed twice: the batch retried at least once while down
+  [ "$(command grep -c 'parquetFailWhile' $d/concord.log)" -ge 2 ] && break
+  sleep 0.1
+done
+\rm -f $d/parquet-down
+written 11
+echo "rows twice: $(q "SELECT count(*) - count(DISTINCT key) FROM $pq")"
+echo "the failures logged: $(command grep -c -m1 'parquetFailWhile' $d/concord.log)"
+echo
+echo
+
+
+echo "03. The times - TIMESTAMP WITH TIME ZONE, the instant of the jsonl record's ISO string"
+echo "======================================================================================"
+iso=$(tail -1 $d/records.jsonl | python3 -I -c 'import sys, json; print(json.load(sys.stdin)["modifiedAt"])')
+key=$(tail -1 $d/records.jsonl | python3 -I -c 'import sys, json; print(json.load(sys.stdin)["key"])')
+echo "type: $(q "SELECT typeof(modifiedAt) FROM $pq LIMIT 1")"
+p=$(q "SELECT strftime(modifiedAt, '%Y-%m-%dT%H:%M:%S.%fZ') FROM $pq WHERE key = '$key'")
+[ "$p" = "$iso" ] && echo "the same instant as jsonl" || echo "parquet $p, jsonl $iso"
+echo
+echo
+
+
+echo "04. A stop after a batch was written, before its cursor was saved - written again, into its own file"
+echo "======================================================================================================"
+cursor()  { curl -s http://localhost:18668/health | python3 -I -c 'import json, sys; print([x["cursor"] for x in json.load(sys.stdin)["sinks"] if x["name"] == "parquet"][0])'; }
+files()   { ls $d/parquet/*/*.parquet | wc -l; }
+temps()   { q "SELECT count(*) FROM $pq WHERE attr = 'temperature' AND valueInteger = $1"; }
+restart() { concordRestart parquet 18668 --sinks jsonl,parquet --jsonlFile $d/records.jsonl --parquetDir $d/parquet --parquetFailWhile $d/parquet-down; }
+before=$(cursor)
+temp 25
+written 12
+n=$(files)
+concordStop parquet
+echo $before > $d/journal/cursor.parquet          # what a crash between the file's rename and the cursor's save leaves
+restart
+caughtUp 18668 $d/journal               # the cursor saved too: step 05 makes its save fail
+echo "files added by the restart: $(($(files) - n))"
+echo "rows of temperature 25: $(temps 25)"
+echo
+echo
+
+
+echo "05. The cursor cannot be saved - no batch written until it is; restarted - only that batch again: none twice"
+echo "==========================================================================================================="
+mkdir $d/journal/cursor.parquet.tmp                # where the cursor is written first: a directory, the save fails
+temp 26                         # the first notification after the restart: a gap record too
+written 14
+for i in $(seq 1 300); do command grep -q 'sink parquet: the cursor could not be saved' $d/concord.log && break; sleep 0.1; done
+echo "the failed save logged: $(command grep -c -m1 'sink parquet: the cursor could not be saved' $d/concord.log)"
+temp 27
+for i in $(seq 1 300); do [ "$(jsonlCount)" = 15 ] && break; sleep 0.1; done
+sleep 2                         # time for parquet to write 27, were it to write a batch without its cursor saved
+echo "jsonl records: $(jsonlCount)"
+echo "rows of temperature 27 before the stop: $(temps 27)"
+n=$(files)
+concordStop parquet
+rmdir $d/journal/cursor.parquet.tmp
+restart
+caughtUp 18668
+echo "files added by the restart: $(($(files) - n))"
+echo "rows of temperature 26: $(temps 26), of 27: $(temps 27)"
+echo
+echo
+
+
+--EXPECT--
+01. An entity created, its temperature updated - the same records in both sinks, each value in its typed column
+================================================================================================================
+201
+204
+jsonl records: 8
+parquet: the same keys
+integer, unitCode (the PATCH replaces the attribute: no unitCode):
+20,CEL
+21,NULL
+number: 1.5
+bool: true
+text: running
+object, attrType: urn:ngsi-ld:Line:L1,Relationship
+several targets, jsonl object: ['urn:ngsi-ld:Machine:M2', 'urn:ngsi-ld:Machine:M3']
+several targets, parquet object, valueJson: NULL,"[""urn:ngsi-ld:Machine:M2"",""urn:ngsi-ld:Machine:M3""]"
+geometry, the first coordinate: 2.1
+expiresAt, the entity's and the instance's: 2099,2098
+the Scope: "/a,/b"
+the day partition is today: 1
+
+
+02. The parquet sink down (--parquetFailWhile) for three updates while jsonl goes on; back - the same rows, none twice
+======================================================================================================================
+204
+204
+204
+jsonl records: 11
+parquet: the same keys
+rows twice: 0
+the failures logged: 1
+
+
+03. The times - TIMESTAMP WITH TIME ZONE, the instant of the jsonl record's ISO string
+======================================================================================
+type: TIMESTAMP WITH TIME ZONE
+the same instant as jsonl
+
+
+04. A stop after a batch was written, before its cursor was saved - written again, into its own file
+======================================================================================================
+204
+jsonl records: 12
+parquet: the same keys
+files added by the restart: 0
+rows of temperature 25: 1
+
+
+05. The cursor cannot be saved - no batch written until it is; restarted - only that batch again: none twice
+===========================================================================================================
+204
+jsonl records: 14
+parquet: the same keys
+the failed save logged: 1
+204
+jsonl records: 15
+rows of temperature 27 before the stop: 0
+files added by the restart: 0
+rows of temperature 26: 1, of 27: 1
+
+
+--TEARDOWN--
+concordStop parquet
+brokerStop

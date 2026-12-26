@@ -49,8 +49,10 @@ Each sink reads the journal from its cursor, on its own, so that a slow or faili
    after);
 2. turn each entry into records (below);
 3. call the sink's `write`;
-4. 0: the batch is durable - the cursor moves past it and is saved, and the journal trimmed. Anything else: the
-   reader goes back to the cursor, waits (1 s, doubling to 30 s) and reads the same entries again.
+4. 0: the batch is durable - the cursor moves past it and is saved, and the journal trimmed. A cursor that cannot be
+   saved is tried again (1 s, doubling to 30 s) before the next batch is read: after a crash, at most the one batch
+   since the saved cursor is written again, starting with the same record. Anything else: the reader goes back to the
+   cursor, waits (1 s, doubling to 30 s) and reads the same entries again.
 
 ## From a notification to records
 
@@ -66,7 +68,7 @@ datasetId) → the last `modifiedAt` written. An instance is a record when its `
 The cache must answer the same way when a failed batch is read again, or the second reading takes the batch's
 changes for "already seen" and leaves them out. So each change to the cache is logged (key, previous value) while a
 batch is made, and the log is **committed** when the write goes through and **rolled back** when it fails. A gap
-empties the cache: after it, nothing is known to be unchanged.
+empties the cache: after it, nothing is known to be unchanged. The cache is in memory: a restart starts with it empty.
 
 The **key** is a 64-bit FNV-1a hash of the source, the tenant, the entity id, the attribute, the datasetId and the
 change's time - the same every time the same change is made into a record.
