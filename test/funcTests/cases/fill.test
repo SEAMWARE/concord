@@ -1,0 +1,282 @@
+#
+# FILE            fill.test - a gap filled from the broker's history (its temporal API)
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Against a throwaway coraine that keeps the history (--database corDB --troe corDB, its ngsiv2 API plugin), into the
+# jsonl sink. The checks are python over the records (one JSON object a line in R), each printing what it found.
+# corDB's directory is under /tmp, not /tmp/concordTest: in CI the broker is its image's container, whose /tmp is its own.
+#
+--NAME--
+a gap filled from the broker's history: each change once, in order; more than a page; a fill cut by a stop; no fill
+
+--TAGS--
+fill
+
+--INIT--
+\rm -rf /tmp/concordTest.fill.db
+brokerStart --database corDB --troe corDB --dbDir /tmp/concordTest.fill.db --apiPlugins ngsiv2
+concordStart fill 18668 --checkInterval 2
+
+--RUN--
+#
+# 01. Two entities - their three records
+# 02. concord stopped; meanwhile three updates, an attribute deleted, an entity deleted (its only change in the gap's
+#     time - the history query must give it for its deletion alone), entities created (one with a Scope of two), an
+#     attribute with a sub-attribute updated through NGSI-LD and NGSIv2; started - the gap record, then the changes of
+#     the gap, each once, then one gapFilled naming the gap; the change that closed the gap written once (a fill
+#     brings it again: the same key, no record). The deleted attribute's record with the createdAt and modifiedAt of
+#     its value before, as the notification has them; the sub-attribute's createdAt and modifiedAt once (coraine
+#     before corNgsild#206 wrote a second pair at a v2 update, and its history keeps both: concord keeps the first)
+# 03. More than one page - 25 entities created and one of them updated 150 times while concord is stopped (the fill's
+#     pages hold 20 entities, 100 instances an attribute): every change filled
+# 04. Stopped in the middle of a fill (--testFillDelay) - the gap kept in "fills" in the journal directory; started
+#     again, it is filled ("left by the last run")
+# 05. --noGapFill - a gap, and no fill
+# 06. A broker without history (--troe none: the temporal API answers 422) - the gap is not filled, the log says why
+#
+d=/tmp/concordTest/fill
+records=$d/records.jsonl
+ops()    { command grep -c "\"op\":\"$1\"" $records; }
+logged() { command grep -q -- "$1" $d/concord.log && echo yes || echo no; }
+temp()   { req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs '{"temp":{"type":"Property","value":'$1'}}' > /dev/null; }
+py()     # py <script> - python over the records, one JSON object a line in R
+{
+  python3 -I -c "import json, sys; R = [json.loads(l) for l in open(sys.argv[1])]
+$1" $records
+}
+untilThrough()   # untilThrough <first value> - a temperature update every 2 s until one is written (at most 45 s); its value
+{
+  local v=$1 end=$((SECONDS + 45))
+  while [ $SECONDS -lt $end ]; do
+    temp $v
+    sleep 2
+    command grep -q "\"value\":$v[,}]" $records && { echo $v; return; }
+    v=$((v + 1))
+  done
+  echo none
+}
+waitFor()        # waitFor <op> <n> <seconds> - until the records hold <n> records of <op>
+{
+  local end=$((SECONDS + $3))
+  while [ $SECONDS -lt $end ]; do [ "$(ops $1)" -ge "$2" ] && return; sleep 0.2; done
+}
+restart() { concordStop fill; concordRestart fill 18668 --checkInterval 2 "$@"; }
+
+
+echo "01. Two entities - their three records"
+echo "======================================"
+req POST /entities '{"id":"urn:ngsi-ld:Machine:M1","type":"Machine","temp":{"type":"Property","value":1},"name":{"type":"Property","value":"a"}}'
+req POST /entities '{"id":"urn:ngsi-ld:Machine:M0","type":"Machine","temp":{"type":"Property","value":0}}'
+sleep 3                         # M0 well before the gap's time and its margin: its only change in the gap is its deletion
+echo "records: $(wc -l < $records)"
+echo
+echo
+
+
+echo "02. concord stopped, changes made, started - the gap filled, each change once"
+echo "============================================================================="
+concordStop fill
+temp 101; temp 102; temp 103
+req DELETE /entities/urn:ngsi-ld:Machine:M1/attrs/name
+req DELETE /entities/urn:ngsi-ld:Machine:M0
+req POST /entities '{"id":"urn:ngsi-ld:Machine:M2","type":"Machine","temp":{"type":"Property","value":7}}'
+req POST /entities '{"id":"urn:ngsi-ld:Machine:M3","type":"Machine","scope":["/a","/b"],"temp":{"type":"Property","value":8}}'
+req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs '{"speed":{"type":"Property","value":5,"accuracy":{"type":"Property","value":0.5}}}'
+req PATCH /entities/urn:ngsi-ld:Machine:M1/attrs/speed '{"type":"Property","value":6}'
+curl -s -o /dev/null -w '%{http_code}\n' -X PATCH http://localhost:2036/v2/entities/urn:ngsi-ld:Machine:M1/attrs -H 'Content-Type: application/json' \
+     --data-binary '{"speed":{"type":"Number","value":7}}'
+concordRestart fill 18668 --checkInterval 2
+through=$(untilThrough 200)
+echo "a change after the restart came through: $([ "$through" != none ] && echo yes || echo no)"
+waitFor gapFilled 1 20
+echo "gaps, gapFilled: $(ops gap) $(ops gapFilled)"
+echo "the gap's temperatures, each once: $(py '
+v = [r["value"] for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M1" and r.get("attr") == "temp" and r["op"] == "updated"]
+print(" ".join(str(v.count(x)) for x in (101, 102, 103)))')"
+echo "the attribute deleted in the gap: $(py 'print(sum(1 for r in R if r["op"] == "deleted" and r.get("attr") == "name"))')"
+echo "its record with the times of its value before (createdAt, modifiedAt, deletedAt after): $(py '
+c = [r for r in R if r.get("attr") == "name" and r["op"] == "updated"][0]; d = [r for r in R if r.get("attr") == "name" and r["op"] == "deleted"][0]
+print(d.get("createdAt") == c["createdAt"], d.get("modifiedAt") == c["modifiedAt"], d["deletedAt"] > c["modifiedAt"])')"
+echo "the Scope of two, on each record of its entity: $(py 'print(sorted({str(r.get("scope")) for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M3"}))')"
+echo "records that are a scope attribute: $(py 'print(sum(1 for r in R if r.get("attr") == "scope"))')"
+echo "the entity deleted in the gap, no other change of it there - its deletion: $(py '
+print(sum(1 for r in R if r["op"] == "deleted" and r.get("entityId") == "urn:ngsi-ld:Machine:M0" and "attr" not in r))')"
+echo "the entity created in the gap: $(py 'print(sum(1 for r in R if r.get("entityId") == "urn:ngsi-ld:Machine:M2" and r.get("value") == 7))')"
+echo "gapFilled names the gap (gapFrom, receivedAt): $(py '
+g = [r for r in R if r["op"] == "gap"][0]; f = [r for r in R if r["op"] == "gapFilled"][0]
+print(g["gapFrom"] == f["gapFrom"] and g["receivedAt"] == f["receivedAt"])')"
+echo "the gap, its changes, then gapFilled - in that order: $(py '
+ix = {k: [i for i, r in enumerate(R) if p(r)] for k, p in (("gap", lambda r: r["op"] == "gap"), ("filled", lambda r: r["op"] == "gapFilled"),
+      ("changes", lambda r: r.get("value") in (101, 102, 103) or r["op"] == "deleted"))}
+print(ix["gap"][0] < min(ix["changes"]) and max(ix["changes"]) < ix["filled"][0])')"
+echo "gapFilled counts the instances the broker gave (5 at least): $(py 'print([r for r in R if r["op"] == "gapFilled"][0]["value"] >= 5)')"
+echo "the change that closed the gap: $(command grep -c "\"value\":$through[,}]" $records)"
+echo "the sub-attribute filled, each update: $(py '
+print(" ".join(sorted({str(r["value"]) + ":" + str(r["subAttrs"]["accuracy"]["value"]) for r in R if r.get("attr") == "speed"})))')"
+echo "its createdAt and modifiedAt: $(command grep '"attr":"speed"' $records | python3 -I -c '
+import sys, json
+def names(pairs):
+  k = [n for n, v in pairs]
+  if len(k) != len(set(k)): print("twice:", k); sys.exit()
+  return dict(pairs)
+for l in sys.stdin: json.loads(l, object_pairs_hook=names)
+print("once")')"
+echo "a key twice is the same record twice: $(py '
+seen = {}
+for r in R:
+  k = r["key"]; c = {x: y for x, y in r.items() if x != "receivedAt"}
+  if k in seen and seen[k] != c: print("differs:", k); break
+  seen[k] = c
+else: print("none differ")')"
+echo "the log says it: $(logged "filled from the broker's history")"
+echo
+echo
+
+
+echo "03. More than one page - 25 entities, 150 changes of one attribute, while concord is stopped"
+echo "============================================================================================="
+concordStop fill
+for i in $(seq 1 25); do req POST /entities '{"id":"urn:ngsi-ld:Pump:P'$i'","type":"Pump","flow":{"type":"Property","value":0}}' > /dev/null; done
+for v in $(seq 1 150); do req PATCH /entities/urn:ngsi-ld:Pump:P1/attrs '{"flow":{"type":"Property","value":'$v'}}' > /dev/null; done
+concordRestart fill 18668 --checkInterval 2
+through=$(untilThrough 300)
+waitFor gapFilled 2 30
+echo "gapFilled: $(ops gapFilled)"
+echo "the entities: $(py 'print(len({r["entityId"] for r in R if r.get("entityType") == "Pump"}))')"
+echo "the changes of one attribute: $(py '
+print(len({r["value"] for r in R if r.get("entityId") == "urn:ngsi-ld:Pump:P1" and isinstance(r.get("value"), int) and r["value"] > 0}))')"
+echo
+echo
+
+
+echo "04. Stopped in the middle of a fill - the gap kept; filled at the next start"
+echo "============================================================================"
+concordStop fill
+temp 401
+concordRestart fill 18668 --checkInterval 2 --testFillDelay 15000
+through=$(untilThrough 500)
+waitFor gap 3 10
+echo "gaps: $(ops gap)"
+echo "kept to fill: $(wc -l < $d/journal/fills)"
+concordStop fill
+echo "gapFilled before the stop: $(ops gapFilled)"
+echo "still kept: $(wc -l < $d/journal/fills)"
+concordRestart fill 18668 --checkInterval 2
+waitFor gapFilled 3 30
+echo "filled at the start: $(py '
+g = [r for r in R if r["op"] == "gap"][2]
+print(sum(1 for r in R if r["op"] == "gapFilled" and r["gapFrom"] == g["gapFrom"] and r["receivedAt"] == g["receivedAt"]))')"
+echo "its change: $(command grep -c '"value":401[,}]' $records)"
+echo "the log says so: $(logged "left by the last run")"
+for i in $(seq 1 50); do [ -s $d/journal/fills ] || break; sleep 0.1; done
+echo "left to fill (bytes): $(wc -c < $d/journal/fills)"
+echo
+echo
+
+
+echo "05. --noGapFill - a gap, no fill"
+echo "================================"
+concordStop fill
+temp 601
+gaps=$(ops gap); filled=$(ops gapFilled)
+concordRestart fill 18668 --checkInterval 2 --noGapFill
+through=$(untilThrough 700)
+sleep 4                         # a fill, were one made, is written within a second or two (02): none must come
+caughtUp 18668
+echo "gaps, gapFilled: +$(($(ops gap) - gaps)) +$(($(ops gapFilled) - filled))"
+echo "the gap's change: $(command grep -c '"value":601[,}]' $records)"
+echo
+echo
+
+
+echo "06. A broker without history - the gap not filled, the log says why"
+echo "==================================================================="
+concordStop fill
+brokerStop
+brokerStart --database ramDB --troe none
+req POST /entities '{"id":"urn:ngsi-ld:Machine:M1","type":"Machine","temp":{"type":"Property","value":1}}'
+gaps=$(ops gap); filled=$(ops gapFilled)
+concordRestart fill 18668 --checkInterval 2
+through=$(untilThrough 800)
+for i in $(seq 1 100); do [ "$(logged "the broker answered 422")" = yes ] && break; sleep 0.1; done
+caughtUp 18668
+echo "gaps, gapFilled: +$(($(ops gap) - gaps)) +$(($(ops gapFilled) - filled))"
+echo "the log says why: $(logged "the broker answered 422")"
+echo
+echo
+
+
+--EXPECT--
+01. Two entities - their three records
+======================================
+201
+201
+records: 3
+
+
+02. concord stopped, changes made, started - the gap filled, each change once
+=============================================================================
+204
+204
+201
+201
+204
+204
+204
+a change after the restart came through: yes
+gaps, gapFilled: 1 1
+the gap's temperatures, each once: 1 1 1
+the attribute deleted in the gap: 1
+its record with the times of its value before (createdAt, modifiedAt, deletedAt after): True True True
+the Scope of two, on each record of its entity: ['/a,/b']
+records that are a scope attribute: 0
+the entity deleted in the gap, no other change of it there - its deletion: 1
+the entity created in the gap: 1
+gapFilled names the gap (gapFrom, receivedAt): True
+the gap, its changes, then gapFilled - in that order: True
+gapFilled counts the instances the broker gave (5 at least): True
+the change that closed the gap: 1
+the sub-attribute filled, each update: 5:0.5 6:0.5 7:0.5
+its createdAt and modifiedAt: once
+a key twice is the same record twice: none differ
+the log says it: yes
+
+
+03. More than one page - 25 entities, 150 changes of one attribute, while concord is stopped
+=============================================================================================
+gapFilled: 2
+the entities: 25
+the changes of one attribute: 150
+
+
+04. Stopped in the middle of a fill - the gap kept; filled at the next start
+============================================================================
+gaps: 3
+kept to fill: 1
+gapFilled before the stop: 2
+still kept: 1
+filled at the start: 1
+its change: 1
+the log says so: yes
+left to fill (bytes): 0
+
+
+05. --noGapFill - a gap, no fill
+================================
+gaps, gapFilled: +1 +0
+the gap's change: 0
+
+
+06. A broker without history - the gap not filled, the log says why
+===================================================================
+201
+gaps, gapFilled: +1 +0
+the log says why: yes
+
+
+--TEARDOWN--
+concordStop fill
+brokerStop
+\rm -rf /tmp/concordTest.fill.db

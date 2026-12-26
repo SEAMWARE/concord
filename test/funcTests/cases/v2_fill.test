@@ -1,0 +1,271 @@
+#
+# FILE            v2_fill.test - an NGSIv2 gap filled from coraine's history (the NGSI-LD temporal API), beside an NGSI-LD one
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Two concords on one coraine that keeps the history (--database corDB --troe corDB --apiPlugins ngsiv2), tenant acme,
+# each with two selections of the same entities - NGSI-LD's first, then NGSIv2's: "live" (port 18668) runs all along
+# and takes the changes from notifications; "fill" (18669) is stopped while they are made and fills its gap - the
+# NGSIv2 selection's part too, after the NGSI-LD one brought the same instances. A record of fill's is compared with
+# live's but for key, source and receivedAt (the source is the other concord's). corDB's directory is under /tmp, not
+# /tmp/concordTest: in CI the broker is its image's container, whose /tmp is its own.
+#
+--NAME--
+an NGSIv2 gap filled from coraine's history beside an NGSI-LD one: each change equal to the live one, none more
+
+--TAGS--
+fill v2
+
+--INIT--
+\rm -rf /tmp/concordTest.v2fill.db
+mkdir -p /tmp/concordTest
+echo '[{"entities": [{"type": "Room"}]}, {"ngsi": "v2", "entities": [{"idPattern": ".*", "type": "Room"}]}]' > /tmp/concordTest/v2fill.selections.json
+brokerStart --database corDB --troe corDB --dbDir /tmp/concordTest.v2fill.db --apiPlugins ngsiv2
+concordStart v2fill-live 18668 --selectionFile /tmp/concordTest/v2fill.selections.json --tenants acme --source live --checkInterval 1
+concordStart v2fill-fill 18669 --selectionFile /tmp/concordTest/v2fill.selections.json --tenants acme --source fill --checkInterval 1
+
+--RUN--
+#
+# 01. An entity in /floor0 - both concords take it
+# 02. "fill" stopped; through NGSIv2: the /floor0 entity updated and an attribute of it deleted (its service path and
+#     the deleted attribute's times are from before the gap: the fill's "before" query); an entity in /floor1 created
+#     with an attribute of each kind (metadata, geo:point, geo:json, an application's type, Boolean, StructuredValue,
+#     DateTime, Relationship, Text, None), its temperature updated twice (the metadata kept), an attribute deleted; an
+#     entity in /floor2; an entity in /floor3, moved to /floor4 (its NGSI-LD Scope), updated and deleted; the /floor0
+#     entity deleted; through NGSI-LD, an entity and an attribute instance of another that expire (expiresAt), read
+#     after it: coraine removes them at that read, reported as deletions
+# 03. "fill" started - one gap, one gapFilled; each change of the gap (NGSIv2's records and NGSI-LD's): a record equal
+#     to live's, and no record live has not; the change that closed the gap written once (the fill brings it again:
+#     the same key, no record); a key twice is the same record twice; NGSI-LD's records with the entity's Scope of the
+#     time, and none a "scope" attribute; the expiries a deletion each, once an API; expiresAt - the entity's
+#     (entityExpiresAt) and the instance's - on the NGSI-LD records, no attribute and no sub-attribute
+# 04. A second gap, each attribute changed once in it (the NGSI-LD selection's fill has seen every instance: only a
+#     fill of the NGSIv2 selection's own finds them new) - filled, equal to live's
+#
+live=/tmp/concordTest/v2fill-live/records.jsonl
+fill=/tmp/concordTest/v2fill-fill/records.jsonl
+V=http://localhost:2036/v2
+LD=http://localhost:2036/ngsi-ld/v1
+v2()     { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$V$2" -H 'Fiware-Service: acme' -H "Fiware-ServicePath: $3" ${4:+-H 'Content-Type: application/json' --data-binary "$4"}; }
+ld()     { curl -s -o /dev/null -w '%{http_code}' -X "$1" "$LD$2" -H 'NGSILD-Tenant: acme' ${3:+-H 'Content-Type: application/json' --data-binary "$3"}; }
+ops()    { [ -f $1 ] || { echo 0; return; }; command grep -c "\"op\":\"$2\"" $1; }
+count()  { [ -f $1 ] && command grep -c '"servicePath"' $1 || echo 0; }     # NGSIv2's records
+all()    { [ -f $1 ] && wc -l < $1 || echo 0; }
+waitFor() { local end=$((SECONDS + $4)); while [ $SECONDS -lt $end ]; do [ "$(ops $1 $2)" -ge "$3" ] && return; sleep 0.2; done; }
+startFill() { concordRestart v2fill-fill 18669 --selectionFile /tmp/concordTest/v2fill.selections.json --tenants acme --source fill --checkInterval 1; }
+through()    # through <first value> - a temperature update of R1 every 1.5 s until fill has it (at most 21 tries); its value
+{
+  local v
+  for v in $(seq $1 $(($1 + 20))); do
+    v2 PATCH /entities/urn:ngsi-ld:Room:R1/attrs /floor1 '{"temperature":{"type":"Number","value":'$v'}}' > /dev/null
+    sleep 1.5
+    command grep -q "\"value\":$v[,}]" $fill 2> /dev/null && { echo $v; return; }
+  done
+  echo none
+}
+compare='
+import json, sys
+def load(p): return [json.loads(l) for l in open(p)]
+live, fill = load(sys.argv[1]), load(sys.argv[2])
+def same(r): return {k: v for k, v in r.items() if k not in ("key", "source", "receivedAt")}
+fillSet = [same(r) for r in fill]
+liveSet = [same(r) for r in live]
+'
+E0=urn:ngsi-ld:Room:R0
+E1=urn:ngsi-ld:Room:R1
+E3=urn:ngsi-ld:Room:R3
+
+
+echo "01. An entity in /floor0 - both concords take it"
+echo "================================================"
+echo "E0 created: $(v2 POST /entities /floor0 '{"id":"'$E0'","type":"Room","temperature":{"type":"Number","value":1},"status":{"type":"Text","value":"on"}}')"
+for i in $(seq 1 100); do [ "$(count $live) $(count $fill)" = "2 2" ] && break; sleep 0.1; done
+echo "NGSIv2 records, live and fill: $(count $live) $(count $fill)"
+before=$(all $live)
+sleep 3                         # E0 well before the gap's time and its margin: what the fill knows of it is the "before" query's
+echo
+echo
+
+
+echo "02. fill stopped; the changes, through NGSIv2 and NGSI-LD"
+echo "========================================================="
+concordStop v2fill-fill
+echo "E0 updated: $(v2 PATCH /entities/$E0/attrs /floor0 '{"temperature":{"type":"Number","value":2}}')"
+echo "an attribute of E0 deleted: $(v2 DELETE /entities/$E0/attrs/status /floor0)"
+echo "E1 created in /floor1: $(v2 POST /entities /floor1 '{"id":"'$E1'","type":"Room",
+  "temperature":{"type":"Number","value":21.5,"metadata":{"accuracy":{"type":"Number","value":0.5},"unitCode":{"type":"Text","value":"CEL"},"observedAt":{"type":"DateTime","value":"2026-12-23T10:00:00.000Z"}}},
+  "loc":{"type":"geo:point","value":"40.4, -3.7"},"area":{"type":"geo:json","value":{"type":"Point","coordinates":[1.5,2]}},
+  "kind":{"type":"Temperature","value":3},"on":{"type":"Boolean","value":true},"info":{"type":"StructuredValue","value":{"a":1}},
+  "list":{"type":"StructuredValue","value":[1,"x"]},"at":{"type":"DateTime","value":"2026-12-23T09:00:00.000Z"},
+  "owner":{"type":"Relationship","value":"urn:ngsi-ld:Person:P1"},"name":{"type":"Text","value":"x"},"nothing":{"type":"None","value":null}}')"
+sleep 0.1                       # each change at a time of its own: the history orders them by it
+echo "its temperature updated: $(v2 PATCH /entities/$E1/attrs /floor1 '{"temperature":{"type":"Number","value":22}}')"
+sleep 0.1
+echo "and again: $(v2 PATCH /entities/$E1/attrs /floor1 '{"temperature":{"type":"Number","value":23}}')"
+sleep 0.1
+echo "an attribute deleted: $(v2 DELETE /entities/$E1/attrs/on /floor1)"
+echo "E2 created in /floor2: $(v2 POST /entities /floor2 '{"id":"urn:ngsi-ld:Room:R2","type":"Room","name":{"type":"Text","value":"y"}}')"
+echo "E3 created in /floor3: $(v2 POST /entities /floor3 '{"id":"'$E3'","type":"Room","temperature":{"type":"Number","value":1}}')"
+sleep 0.1
+echo "E3 moved to /floor4 (its Scope): $(ld PATCH /entities/$E3 '{"scope":"/floor4"}')"
+sleep 0.1
+echo "E3 updated in /floor4: $(v2 PATCH /entities/$E3/attrs /floor4 '{"temperature":{"type":"Number","value":2}}')"
+sleep 0.1
+echo "E3 deleted: $(v2 DELETE /entities/$E3 /floor4)"
+echo "E0 deleted: $(v2 DELETE /entities/$E0 /floor0)"
+expires=$(date -u -d '+2 seconds' +%FT%T.%N | cut -c1-23)Z      # not %3N: uutils' date pads it on the right (.015 -> 150)
+echo "E4 created in /floor5, expiring: $(ld POST /entities '{"id":"urn:ngsi-ld:Room:R4","type":"Room","scope":"/floor5","expiresAt":"'$expires'","temperature":{"type":"Property","value":4}}')"
+echo "E5 created in /floor5, an attribute expiring: $(ld POST /entities '{"id":"urn:ngsi-ld:Room:R5","type":"Room","scope":"/floor5",
+  "temperature":{"type":"Property","value":5},"visitor":{"type":"Property","value":"v","expiresAt":"'$expires'"}}')"
+sleep 2.5                       # past the expiry
+echo "E4 read after its expiry: $(ld GET /entities/urn:ngsi-ld:Room:R4)"
+echo "E5 read after the expiry: $(ld GET /entities/urn:ngsi-ld:Room:R5)"
+for i in $(seq 1 100); do [ "$(count $live)" -ge 28 ] && break; sleep 0.1; done
+caughtUp 18668
+gapChanges=$(all $live)
+echo "live's NGSIv2 records of the gap (2 + 11 + 2 + 1 + 1 + 3 + 1 + 2 + 3): $(($(count $live) - 2))"
+echo "live's NGSI-LD record of E3 after the move, its Scope: $(python3 -I -c '
+import json, sys
+print([r.get("scope") for r in map(json.loads, open(sys.argv[1])) if "servicePath" not in r and r.get("entityId") == sys.argv[2] and r.get("value") == 2])' $live $E3)"
+echo
+echo
+
+
+echo "03. fill started - its gap filled: each change equal to live's, none more"
+echo "========================================================================"
+startFill
+through=$(through 100)
+echo "a change after the restart came through: $([ $through != none ] && echo yes || echo no)"
+waitFor $fill gapFilled 1 20
+caughtUp 18669
+echo "gaps, gapFilled: $(ops $fill gap) $(ops $fill gapFilled)"
+echo "each change of the gap, a record equal to live's: $(python3 -I -c "$compare
+live = [json.loads(l) for l in open(sys.argv[1])][$before:$gapChanges]
+missing = [r for r in live if same(r) not in fillSet]
+for r in missing: print('missing:', json.dumps(same(r)))
+if not missing: print('all there')" $live $fill)"
+echo "both APIs' records among them, the deletions too: $(python3 -I -c "$compare
+live = [json.loads(l) for l in open(sys.argv[1])][$before:$gapChanges]
+print(sorted({('v2' if 'servicePath' in r else 'ld') + ' ' + r['op'] + ' ' + ('entity' if r.get('attr') is None else 'attr') for r in live}))" $live $fill)"
+echo "scope attributes, the Scopes of NGSI-LD's records: $(python3 -I -c '
+import json, sys
+R = [json.loads(l) for p in sys.argv[1:] for l in open(p)]
+ld = [r for r in R if "servicePath" not in r and r["op"] == "updated"]
+print(sum(1 for r in R if r.get("attr") == "scope"), sorted({r.get("scope") for r in ld}))' $live $fill)"
+echo "the expiries, live and fill:"
+python3 -I -c '
+import json, sys
+for p in sys.argv[1:]:
+  R = [json.loads(l) for l in open(p)]
+  print(sorted(("v2" if "servicePath" in r else "ld") + " " + r["entityId"][-2:] + " " + str(r.get("attr")) for r in R if r["op"] == "deleted" and r["entityId"][-2:] in ("R4", "R5")))' $live $fill
+echo "expiresAt, live and fill - the entity's on its NGSI-LD records, the instance's on its own; as an attribute or a sub-attribute:"
+python3 -I -c '
+import json, sys
+exp = sys.argv[1][:-1] + "000Z"
+for p in sys.argv[2:]:
+  R = [json.loads(l) for l in open(p) if "servicePath" not in l]
+  print([r.get("entityExpiresAt") == exp for r in R if r.get("entityId", "").endswith("R4") and r["op"] == "updated"],
+        [r.get("expiresAt") == exp for r in R if r.get("attr") == "visitor" and r["op"] == "updated"],
+        sum(1 for r in R if r.get("attr") == "expiresAt" or "expiresAt" in (r.get("subAttrs") or {})))' "$expires" $live $fill
+echo "records live has not: $(python3 -I -c "$compare
+extra = [r for r in fill if r['op'] not in ('gap', 'gapFilled') and same(r) not in liveSet]
+for r in extra: print('extra:', json.dumps(same(r)))
+if not extra: print('none')" $live $fill)"
+echo "the change that closed the gap, NGSIv2's and NGSI-LD's: $(command grep '"servicePath"' $fill | command grep -c "\"value\":$through[,}]") $(command grep -v '"servicePath"' $fill | command grep -c "\"value\":$through[,}]")"
+echo "a key twice is the same record twice: $(python3 -I -c '
+import json, sys
+seen = {}
+for l in open(sys.argv[1]):
+  r = json.loads(l); k = r["key"]; c = {x: y for x, y in r.items() if x != "receivedAt"}
+  if k in seen and seen[k] != c: print("differs:", k); break
+  seen[k] = c
+else: print("none differ")' $fill)"
+echo "the log says it: $(command grep -q "filled from the broker's history" /tmp/concordTest/v2fill-fill/concord.log && echo yes)"
+echo
+echo
+
+
+echo "04. A second gap, each attribute changed once in it - filled, equal to live's"
+echo "============================================================================="
+sleep 2                         # the gap's changes out of the next gap's margin
+concordStop v2fill-fill
+before3=$(all $live)
+echo "E2 updated once: $(v2 PATCH /entities/urn:ngsi-ld:Room:R2/attrs /floor2 '{"name":{"type":"Text","value":"z"}}')"
+for i in $(seq 1 100); do [ "$(all $live)" -gt $before3 ] && break; sleep 0.1; done
+caughtUp 18668
+after3=$(all $live)
+startFill
+through3=$(through 300)
+waitFor $fill gapFilled 2 20
+caughtUp 18669
+echo "gapFilled: $(ops $fill gapFilled)"
+echo "the change of the gap, a record equal to live's: $(python3 -I -c "$compare
+live = [json.loads(l) for l in open(sys.argv[1])][$before3:$after3]
+missing = [r for r in live if same(r) not in fillSet]
+for r in missing: print('missing:', json.dumps(same(r)))
+if not missing: print('all there')" $live $fill)"
+echo
+echo
+
+
+--EXPECT--
+01. An entity in /floor0 - both concords take it
+================================================
+E0 created: 201
+NGSIv2 records, live and fill: 2 2
+
+
+02. fill stopped; the changes, through NGSIv2 and NGSI-LD
+=========================================================
+E0 updated: 204
+an attribute of E0 deleted: 204
+E1 created in /floor1: 201
+its temperature updated: 204
+and again: 204
+an attribute deleted: 204
+E2 created in /floor2: 201
+E3 created in /floor3: 201
+E3 moved to /floor4 (its Scope): 204
+E3 updated in /floor4: 204
+E3 deleted: 204
+E0 deleted: 204
+E4 created in /floor5, expiring: 201
+E5 created in /floor5, an attribute expiring: 201
+E4 read after its expiry: 404
+E5 read after the expiry: 200
+live's NGSIv2 records of the gap (2 + 11 + 2 + 1 + 1 + 3 + 1 + 2 + 3): 26
+live's NGSI-LD record of E3 after the move, its Scope: ['/floor4']
+
+
+03. fill started - its gap filled: each change equal to live's, none more
+========================================================================
+a change after the restart came through: yes
+gaps, gapFilled: 1 1
+each change of the gap, a record equal to live's: all there
+both APIs' records among them, the deletions too: ['ld deleted attr', 'ld deleted entity', 'ld updated attr', 'v2 deleted attr', 'v2 deleted entity', 'v2 updated attr']
+scope attributes, the Scopes of NGSI-LD's records: 0 ['/floor0', '/floor1', '/floor2', '/floor3', '/floor4', '/floor5']
+the expiries, live and fill:
+['ld R4 None', 'ld R5 visitor', 'v2 R4 None', 'v2 R5 visitor']
+['ld R4 None', 'ld R5 visitor', 'v2 R4 None', 'v2 R5 visitor']
+expiresAt, live and fill - the entity's on its NGSI-LD records, the instance's on its own; as an attribute or a sub-attribute:
+[True] [True] 0
+[True] [True] 0
+records live has not: none
+the change that closed the gap, NGSIv2's and NGSI-LD's: 1 1
+a key twice is the same record twice: none differ
+the log says it: yes
+
+
+04. A second gap, each attribute changed once in it - filled, equal to live's
+=============================================================================
+E2 updated once: 204
+gapFilled: 2
+the change of the gap, a record equal to live's: all there
+
+
+--TEARDOWN--
+concordStop v2fill-fill
+concordStop v2fill-live
+brokerStop
+\rm -rf /tmp/concordTest.v2fill.db
