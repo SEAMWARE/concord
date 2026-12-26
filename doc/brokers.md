@@ -23,7 +23,7 @@ NGSIv2's ([below](#ngsiv2)) - so any broker that implements subscriptions can be
 | broker | version | |
 |---|---|---|
 | [coraine](https://coraine.readthedocs.io) | 0.11.1, and its build of 2026-12-22 (`0.11.1-post-2026-12-22-58341824`) for NGSIv2 | every test of [Testing](testing.md); all of the table above (the temporal API with `--troe corDB`); NGSIv2 with its `ngsiv2` API plugin |
-| [Orion](https://fiware-orion.readthedocs.io) | 4.5.0 | NGSIv2 (`e2e-v2.sh`) |
+| [Orion](https://fiware-orion.readthedocs.io) | 4.5.0 | NGSIv2 (`v2_orion.test`) |
 
 Other brokers are not tested yet. A report of concord with another broker - working or not - is welcome as a
 [GitHub issue](https://github.com/SEAMWARE/concord/issues).
