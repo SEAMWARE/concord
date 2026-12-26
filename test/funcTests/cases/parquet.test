@@ -115,7 +115,7 @@ n=$(files)
 concordStop parquet
 echo $before > $d/journal/cursor.parquet          # what a crash between the file's rename and the cursor's save leaves
 restart
-caughtUp 18668
+caughtUp 18668 $d/journal               # the cursor saved too: step 05 makes its save fail
 echo "files added by the restart: $(($(files) - n))"
 echo "rows of temperature 25: $(temps 25)"
 echo
