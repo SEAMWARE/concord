@@ -114,17 +114,25 @@ concordRestart()
 }
 
 #
-# caughtUp <port> - until every sink of the concord on <port> has written all of its journal (/health: each sink's
-# "behind" 0; at most 60 s); says so if not
+# caughtUp <port> [journalDir] - until every sink of the concord on <port> has written all of its journal (/health: each
+# sink's "behind" 0; at most 60 s); says so if not. With journalDir, also until each sink's cursor is saved there:
+# /health has a sink's cursor once its batch is written, the file (cursor.<sink>, written as cursor.<sink>.tmp and
+# renamed) a moment later
 #
 caughtUp()
 {
   local i
   for i in $(seq 1 600); do
-    curl -s "http://localhost:$1/health" | python3 -I -c 'import json, sys; s = json.load(sys.stdin)["sinks"]; sys.exit(not s or any(x["behind"] for x in s))' 2> /dev/null && return 0
+    curl -s "http://localhost:$1/health" | python3 -I -c '
+import json, os, sys
+s = json.load(sys.stdin)["sinks"]
+def saved(x):
+    try: return int(open(os.path.join(sys.argv[1], "cursor." + x["name"])).read()) == x["cursor"]
+    except (OSError, ValueError): return False
+sys.exit(not s or any(x["behind"] or (sys.argv[1] and not saved(x)) for x in s))' "${2:-}" 2> /dev/null && return 0
     sleep 0.1
   done
-  echo "caughtUp: the sinks of the concord on port $1 still behind after 60 s"
+  echo "caughtUp: the sinks of the concord on port $1 still behind${2:+, or their cursors not saved in $2,} after 60 s"
 }
 
 #
